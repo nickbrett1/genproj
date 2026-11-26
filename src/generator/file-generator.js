@@ -2939,6 +2939,24 @@ see "MicroPython board" for flashing and running it.
    commands - genproj generates a Java devcontainer, not a build system.
 `;
 
+  // genproj generates a shell devcontainer and CI, but not the script itself
+  // and no entry point to default to: a shell image has no binary name to
+  // guess, and a guessed one exits 127 on the first run. Name the deliverable
+  // rather than emitting the node quickstart, which would be wrong on every
+  // line.
+  const shellQuickstart = `
+## Setup
+
+1. Clone the repository
+2. Put your entry point in \`scripts/\` - genproj generates the devcontainer
+   and CI, not the script, so the deliverable is a script you write.
+3. Run it:
+
+   \`\`\`bash
+   ./scripts/<name>.sh
+   \`\`\`
+`;
+
   const nodeQuickstart = `## Setup
 
 1. Clone the repository
@@ -2957,15 +2975,19 @@ see "MicroPython board" for flashing and running it.
 
   const quickstarts = {
     python: pythonQuickstart,
+    node: nodeQuickstart,
     rust: rustQuickstart,
     java: javaQuickstart,
+    shell: shellQuickstart,
   };
   const quickstart = isMicropython(context)
     ? micropythonQuickstart
     : Object.hasOwn(quickstarts, language)
       ? // eslint-disable-next-line security/detect-object-injection
         quickstarts[language]
-      : nodeQuickstart;
+      : // Unreachable for every legal `language` enum value: each has a key
+        // above, and readme-quickstart-by-language.test.js guards that.
+        nodeQuickstart;
 
   // Name the CI provider that actually publishes the image. Buildkite wins
   // when both are selected, mirroring the deploy runbook, so a

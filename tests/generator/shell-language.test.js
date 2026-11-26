@@ -179,6 +179,23 @@ describe("shell CI is green on a scripts-only repo", () => {
   });
 });
 
+describe("shell README", () => {
+  // The header above documents this bug class (shell falling through to node),
+  // but nothing here read the README, where the fallback landed literally as
+  // `npm install` / `npm run dev`. No docker-container: the README quickstart
+  // is the same either way, and this is not about the declared entry point.
+  it("does not tell a shell project to run npm", async () => {
+    const files = await generateAllFiles({
+      ...CONTEXT,
+      capabilities: ["buildkite"],
+    });
+    const readme = files.find((f) => f.filePath === "README.md").content;
+
+    expect(readme).toContain("scripts/");
+    expect(readme).not.toContain("npm");
+  });
+});
+
 describe("validateShellLanguage", () => {
   const ctx = (language, capabilities, dockerConfig = {}) => ({
     capabilities,
