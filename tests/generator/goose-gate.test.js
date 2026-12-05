@@ -96,6 +96,18 @@ describe("gooseInstallFragment", () => {
     );
   });
 
+  it("falls back to a tag that actually publishes the CLI tarball", () => {
+    const fragment = gooseInstallFragment(["doppler"]);
+    // /releases/latest can name a release published without its CLI binaries
+    // (v1.62.0 shipped only goose-acp-* assets), so a URL built from that tag
+    // alone 404s and fails the image build. The fragment must probe the newest
+    // tag and fall back to the movable 'stable' tag.
+    expect(fragment).toContain("for TAG in ${GOOSE_TAG:-} stable; do");
+    expect(fragment).toContain("${GOOSE_ASSET}");
+    expect(fragment).toContain("trying the next tag");
+    expect(fragment).toContain("no goose release provides");
+  });
+
   it("enforces the goose 1.53 floor auto-compaction needs", () => {
     const fragment = gooseInstallFragment(["doppler"]);
     // 1.53 is the first release with in-turn auto-compaction; "latest" almost
