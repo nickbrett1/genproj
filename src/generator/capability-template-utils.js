@@ -3666,8 +3666,16 @@ function getBuildkiteTemplateData(context) {
   - label: ":shield: Secret scan (gitleaks, full history)"
     key: secret_scan_gitleaks
 ${_bkAgents(queue)}    command: |
-      bash scripts/install-gitleaks.sh
-      "$$HOME/.local/bin/gitleaks" git --redact --verbose .
+      # One command: the installer resolves the directory once and the scan runs
+      # the binary from that same directory. Two commands each re-derived it,
+      # and a job environment whose HOME does not match GITLEAKS_INSTALL_DIR
+      # -- which is what a fleet migrated between hosts can look like -- installs
+      # the binary in one place and then executes a path in another: "No such
+      # file or directory" on the first step of the build.
+      install_dir="$$GITLEAKS_INSTALL_DIR"
+      [ -n "$$install_dir" ] || install_dir="$$HOME/.local/bin"
+      GITLEAKS_INSTALL_DIR="$$install_dir" bash scripts/install-gitleaks.sh
+      "$$install_dir/gitleaks" git --redact --verbose .
 `);
   }
 
