@@ -1,7 +1,7 @@
 {
   "id": "buildkite",
   "name": "Buildkite Integration",
-  "description": "Runs CI on a self-hosted Buildkite agent (Apple silicon) instead of a metered cloud fleet. genproj creates the pipeline and registers its GitHub webhook \u2014 without the webhook, pushes trigger nothing \u2014 so there is no manual \"set up project\" step. Can run alongside CircleCI, so a repository can migrate without a flag day.",
+  "description": "Runs CI on a self-hosted Buildkite agent instead of a metered cloud fleet. genproj creates the pipeline and registers its GitHub webhook \u2014 without the webhook, pushes trigger nothing \u2014 so there is no manual \"set up project\" step. Can run alongside CircleCI, so a repository can migrate without a flag day.",
   "category": "ci-cd",
   "dependencies": [],
   "conflicts": [],
@@ -11,8 +11,8 @@
     "properties": {
       "queue": {
         "type": "string",
-        "default": "mac-studio-linux",
-        "description": "Buildkite agent queue the generated pipeline targets."
+        "default": "ryzen-linux",
+        "description": "Buildkite agent queue the generated pipeline targets. Known values are `ryzen-linux` (x86_64, the default) and `mac-studio-linux` (Apple-silicon arm64, for projects that need arm64 containers). The container `platform` is derived from this value, so the two cannot drift; any other queue name is accepted and treated as x86_64."
       },
       "provisionPipeline": {
         "type": "boolean",

@@ -21,7 +21,8 @@ describe("Buildkite file generation", () => {
     expect(pipeline).toBeDefined();
     expect(readmeFrom(files)).toBeDefined();
 
-    expect(pipeline.content).toContain("queue: mac-studio-linux");
+    expect(pipeline.content).toContain("queue: ryzen-linux");
+    expect(pipeline.content).toContain("platform: linux/amd64");
     expect(pipeline.content).toContain("node:22-bookworm");
     expect(pipeline.content).toContain(
       "npm ci --no-audit --no-fund --prefer-offline",
@@ -42,7 +43,10 @@ describe("Buildkite file generation", () => {
     });
     const pipeline = pipelineFrom(files);
     expect(pipeline.content).toContain("queue: my-queue");
-    expect(pipeline.content).not.toContain("queue: mac-studio-linux");
+    expect(pipeline.content).not.toContain("queue: ryzen-linux");
+    // An unknown queue is treated as x86_64 rather than silently inheriting
+    // the arm64 pin.
+    expect(pipeline.content).toContain("platform: linux/amd64");
   });
 
   it("uses python commands for a python project", async () => {
@@ -424,12 +428,34 @@ describe("Buildkite file generation", () => {
   });
 
   it("pins the container platform to the fleet architecture", async () => {
-    // Without this, docker resolves a multi-arch tag to linux/amd64 and runs
-    // every step emulated on an Apple-silicon fleet.
+    // The default x86_64 queue must pin amd64, or docker resolves a multi-arch
+    // tag the other way and runs steps emulated on the x86 fleet.
     const files = await generate(["buildkite", "devcontainer-node"], {
       buildkite: {},
     });
-    expect(pipelineFrom(files).content).toContain("platform: linux/arm64");
+    expect(pipelineFrom(files).content).toContain("platform: linux/amd64");
+  });
+
+  it("derives the platform pin from the queue, for both fleet queues", async () => {
+    // The queue and the platform describe one fact, so a project that asks for
+    // the arm64 queue must get arm64 pins on every containerised step - not the
+    // x86 default, and not a pin that disagrees with the queue.
+    const x86 = await generate(["buildkite", "devcontainer-node"], {
+      buildkite: { queue: "ryzen-linux" },
+    });
+    const arm = await generate(["buildkite", "devcontainer-node"], {
+      buildkite: { queue: "mac-studio-linux" },
+    });
+
+    const x86Pipeline = pipelineFrom(x86).content;
+    expect(x86Pipeline).toContain("queue: ryzen-linux");
+    expect(x86Pipeline).toContain("platform: linux/amd64");
+    expect(x86Pipeline).not.toContain("platform: linux/arm64");
+
+    const armPipeline = pipelineFrom(arm).content;
+    expect(armPipeline).toContain("queue: mac-studio-linux");
+    expect(armPipeline).toContain("platform: linux/arm64");
+    expect(armPipeline).not.toContain("platform: linux/amd64");
   });
   it("emits YAML that actually parses, whatever the capability mix", async () => {
     // The pipeline is the artifact: an unquoted label that starts with a colon

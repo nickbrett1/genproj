@@ -2997,45 +2997,90 @@ function _bkDockerPlugin(
   envNames = [],
   commandYaml = "",
   extraYaml = "",
+  queue = DEFAULT_BUILD_QUEUE,
 ) {
   const envBlock = envNames.length
     ? `          environment:
 ${envNames.map((name) => `            - ${name}`).join("\n")}
 `
     : "";
+  // The platform is DERIVED from the queue, never passed separately: the two
+  // describe one fact (which hosts run this step), and pinning them
+  // independently is how a step ends up forcing QEMU emulation on the other
+  // fleet. Without the pin docker resolves a multi-arch tag to the host's
+  // architecture anyway, but a digest-pinned or single-arch tag would silently
+  // run emulated, and native modules would be built for the wrong architecture.
+  const platform = containerPlatformForQueue(queue);
   return `      - docker#v5.13.0:
           image: "${image}"
-          # The fleet is Apple silicon. Without this, docker resolves a
-          # multi-arch tag to linux/amd64 and runs the whole step emulated (with
-          # a warning, and native modules built for the wrong architecture).
-          platform: linux/arm64
+          # Pinned to the architecture of the hosts behind \`${queue}\`. A
+          # multi-arch tag would otherwise be resolved by the daemon, and a
+          # mismatch runs the whole step emulated (with a warning, and native
+          # modules built for the wrong architecture).
+          platform: ${platform}
           workdir: /workdir
 ${extraYaml}${envBlock}${commandYaml}`;
 }
 
 /**
- * The queue fleet jobs run on, and the only queue a darwin target may use.
+ * The arm64 queue: Apple-silicon hosts whose containers are linux/arm64.
  *
- * Two roles, one value, deliberately: every generated step is dispatched here
- * unless the project names another queue, and a step that links a darwin binary
- * (and, separately, the darwin smoke gate that runs one) is dispatched here
- * *whatever* the project names, because the two reasons a queue is chosen are
- * not the same reason. A project changes `buildkite.queue` to control where its
- * containers run - the queue is a container-running decision - and a native
- * darwin step is not a container. Left to follow the project's queue it would be
- * sent to a Linux-only queue and hang, or worse, be handed to an agent that
- * starts `cargo` and cannot link a Mach-O binary.
+ * Two roles, one value, deliberately. It is the queue a step that links a
+ * darwin binary (and, separately, the darwin smoke gate that runs one) is
+ * dispatched to *whatever* the project names, because those steps run natively
+ * on the Mac hosts and cannot run on a Linux-only queue. It is ALSO a valid
+ * value for `buildkite.queue`, for a project that genuinely needs arm64
+ * containers.
  *
- * The name is misleading on purpose, and worth stating: `mac-studio-linux`
- * names the *containers* the queue's steps run in, not its hosts. Those hosts
- * are Macs (darwin/arm64), and a step with no docker plugin runs natively on
- * them - which is the whole reason a darwin target works here at all.
- *
- * Kept a constant rather than a `buildkite.macosQueue` setting: this is a fact
- * about the fleet, not a per-project choice, and the one fleet is declared here
- * rather than restated per capability.
+ * The name is slightly misleading on purpose, and worth stating:
+ * `mac-studio-linux` names the *containers* the queue's steps run in, not its
+ * hosts. Those hosts are Macs (darwin/arm64), and a step with no docker plugin
+ * runs natively on them - which is the whole reason a darwin target works here
+ * at all.
  */
 export const MACOS_QUEUE = "mac-studio-linux";
+
+/**
+ * The x86_64 queue: a Linux box whose containers are linux/amd64.
+ *
+ * The capacity-limited Mac Studio queue (OrbStack reserves most of its RAM and
+ * its agent runs with spawn=1) should not be the default for ordinary test
+ * steps, so new projects start here. `MACOS_QUEUE` stays selectable for the
+ * projects that need arm64 containers.
+ */
+export const LINUX_X86_QUEUE = "ryzen-linux";
+
+/**
+ * The queue a generated project uses when it names none. One value, and the
+ * only place the default is decided.
+ */
+export const DEFAULT_BUILD_QUEUE = LINUX_X86_QUEUE;
+
+/**
+ * The container platform each known queue's hosts run.
+ *
+ * The queue and the `platform:` pin on every docker plugin are two views of one
+ * fact, so this table is the single source and `containerPlatformForQueue`
+ * derives the pin from the queue. An unknown queue keeps the x86_64 default so
+ * a custom queue is not silently pinned to the wrong (arm64) architecture.
+ */
+const QUEUE_CONTAINER_PLATFORMS = {
+  [LINUX_X86_QUEUE]: "linux/amd64",
+  [MACOS_QUEUE]: "linux/arm64",
+};
+
+/**
+ * The `platform:` value for a Buildkite queue.
+ *
+ * @param {string} queue - Agent queue name
+ * @returns {string} A docker `platform` value (`linux/amd64` or `linux/arm64`)
+ */
+export function containerPlatformForQueue(queue) {
+  return (
+    QUEUE_CONTAINER_PLATFORMS[queue] ??
+    QUEUE_CONTAINER_PLATFORMS[LINUX_X86_QUEUE]
+  );
+}
 
 /**
  * The directory a singular unit's payload root is assembled into.
@@ -3303,7 +3348,7 @@ ${envKeys.map((name) => `      ${name}: ${env[name]}`).join("\n")}
   const buildPlugins = nativeDarwin
     ? ""
     : `    plugins:
-${_bkDockerPlugin(image, envKeys)}`;
+${_bkDockerPlugin(image, envKeys, "", "", queue)}`;
   const dependencies = [
     ...(hasGitGuardian ? ["secret_scan"] : []),
     ...extraDependencies,
@@ -3439,7 +3484,7 @@ function getBuildkiteTemplateData(context) {
   const config = context.configuration?.buildkite || {};
   const caps = context.capabilities || [];
   const language = resolveProjectLanguage(context);
-  const queue = config.queue || MACOS_QUEUE;
+  const queue = config.queue || DEFAULT_BUILD_QUEUE;
   const branchGating = config.branchGating !== false;
   const usesPlaywright = caps.includes("playwright");
   const hasDoppler = caps.includes("doppler");
@@ -3514,7 +3559,14 @@ function getBuildkiteTemplateData(context) {
   // needs the Chromium it bakes in (there is no Google Chrome Stable).
   const playwrightImage =
     "mcr.microsoft.com/playwright:v1.63.0-jammy@sha256:167d0506cfbe3c294fb214b2d11737326eeee028aa611fa1ba538e5057675847";
-  const chromiumPath = "/ms-playwright/chromium-1243/chrome-linux-arm64/chrome";
+  // The Playwright image is multi-arch but lays Chromium out under an
+  // architecture-specific directory. Derive it from the same queue the step is
+  // dispatched to, or an amd64 step points CHROME_PATH at a binary that is not
+  // in the image.
+  const chromiumPath =
+    containerPlatformForQueue(queue) === "linux/arm64"
+      ? "/ms-playwright/chromium-1243/chrome-linux-arm64/chrome"
+      : "/ms-playwright/chromium-1243/chrome-linux/chrome";
 
   // A generated project has a package.json but NO package-lock.json, so a bare
   // `npm ci` fails outright ("can only install with an existing
@@ -3635,6 +3687,8 @@ ${_bkDockerPlugin(
           # exec a binary called "secret" and exit 127.
           command: ["ggshield", "secret", "scan", "path", "."]
 `,
+  "",
+  queue,
 )}`);
   }
 
@@ -3692,7 +3746,7 @@ ${_bkDockerPlugin(
   - label: ":svelte: Build frontend (${svelteDirectory})"
     key: ${frontendStepKey}
 ${hasGitGuardian ? "    depends_on:\n      - secret_scan\n" : ""}${_bkAgents(queue)}    plugins:
-${_bkDockerPlugin(images.node, [])}    commands:
+${_bkDockerPlugin(images.node, [], "", "", queue)}    commands:
       - cd ${svelteDirectory}
       - ${npmActivate}
       - ${npmInstall}
@@ -3755,7 +3809,7 @@ ${[
   - label: ":chrome: Lighthouse CI"
     key: lighthouse
 ${buildDependencies}${branchGating ? '    if: build.branch == "main"\n' : ""}${_bkAgents(queue)}    plugins:
-${_bkDockerPlugin(playwrightImage, ["CHROME_PATH"])}    # CHROME_PATH must be listed as a NAME in the plugin's environment: above.
+${_bkDockerPlugin(playwrightImage, ["CHROME_PATH"], "", "", queue)}    # CHROME_PATH must be listed as a NAME in the plugin's environment: above.
     # A step-level env: value never enters the container.
     env:
       CHROME_PATH: ${chromiumPath}
@@ -3840,10 +3894,18 @@ ${dopplerCliInstallCommands("        ")}      - |
     // With doppler the credentials are resolved inside the container, so only
     // DOPPLER_TOKEN needs forwarding; without it they have to come from the
     // agent environment, which the generated README spells out.
-    const deployPlugins = _bkDockerPlugin(image, [
-      ...(hasDoppler ? [] : ["CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"]),
-      ...(hasDoppler ? ["DOPPLER_TOKEN"] : []),
-    ]);
+    const deployPlugins = _bkDockerPlugin(
+      image,
+      [
+        ...(hasDoppler
+          ? []
+          : ["CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"]),
+        ...(hasDoppler ? ["DOPPLER_TOKEN"] : []),
+      ],
+      "",
+      "",
+      queue,
+    );
 
     steps.push(`
   - label: ":rocket: Deploy (production)"
@@ -3864,10 +3926,16 @@ ${installDoppler}${setupWrangler}${buildStep}${deployCommand("default")}${syncSe
     key: deploy_preview
 ${buildDependencies}    if: build.branch != "main" && build.branch !~ /^dependabot\\//
 ${_bkAgents(queue)}    plugins:
-${_bkDockerPlugin(image, [
-  ...(hasDoppler ? [] : ["CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"]),
-  ...(hasDoppler ? ["DOPPLER_TOKEN"] : []),
-])}    commands:
+${_bkDockerPlugin(
+  image,
+  [
+    ...(hasDoppler ? [] : ["CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"]),
+    ...(hasDoppler ? ["DOPPLER_TOKEN"] : []),
+  ],
+  "",
+  "",
+  queue,
+)}    commands:
       - ${npmActivate}
       - ${npmInstall}
 ${installDoppler}${setupWrangler}${buildStep}      - npx --yes wrangler deploy --env preview
@@ -4309,7 +4377,7 @@ ${releaseDependencies}    if: build.branch == "main"
     concurrency: 1
     concurrency_group: "${releaseConcurrencyGroup}"
 ${_bkAgents(queue)}    plugins:
-${_bkDockerPlugin(image, releaseEnv)}    commands:
+${_bkDockerPlugin(image, releaseEnv, "", "", queue)}    commands:
 ${installGh}${releaseToken}      - |
         # The version is a patch bump of the newest existing tag, so there is no
         # version file to keep in sync and no bookkeeping to forget.

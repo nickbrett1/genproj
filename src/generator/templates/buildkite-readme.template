@@ -11,8 +11,11 @@ and it is pinned explicitly so a build never lands on a shared cloud agent.
 
 - **Queue:** `{{buildkiteQueue}}` — the pipeline is dispatched to that
   self-hosted agent, not to a cloud fleet.
-- **Image:** `{{buildkiteImage}}` for the build, lint and test steps (public;
-  pick an arm64 image, the fleet is Apple silicon).
+- **Image:** `{{buildkiteImage}}` for the build, lint and test steps (public,
+  and matched to the queue's architecture). Each step pins the matching
+  `platform`: `linux/amd64` on the default x86_64 queue (`ryzen-linux`), or
+  `linux/arm64` on the Apple-silicon queue (`mac-studio-linux`). Pick an image
+  that carries the same architecture, or docker runs the step emulated.
 - **Steps:** install, then build, lint and test — in a **single job on purpose**.
   The install is the dominant fixed cost, so it is paid once rather than once
   per step.

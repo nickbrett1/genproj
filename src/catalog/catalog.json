@@ -799,7 +799,7 @@
     {
       "id": "buildkite",
       "name": "Buildkite Integration",
-      "description": "Runs CI on a self-hosted Buildkite agent (Apple silicon) instead of a metered cloud fleet. The pipeline and its GitHub webhook are created during generation, so there is no manual \"set up project\" step. It can coexist with an existing CI provider, so a repository can migrate without a flag day.",
+      "description": "Runs CI on a self-hosted Buildkite agent instead of a metered cloud fleet. The pipeline and its GitHub webhook are created during generation, so there is no manual \"set up project\" step. It can coexist with an existing CI provider, so a repository can migrate without a flag day.",
       "category": "ci-cd",
       "icon": "circle",
       "iconColor": "green",
@@ -831,8 +831,8 @@
         "properties": {
           "queue": {
             "type": "string",
-            "default": "mac-studio-linux",
-            "description": "Buildkite agent queue the generated pipeline targets."
+            "default": "ryzen-linux",
+            "description": "Buildkite agent queue the generated pipeline targets. Known values are `ryzen-linux` (x86_64, the default) and `mac-studio-linux` (Apple-silicon arm64, for projects that need arm64 containers). The container `platform` is derived from this value, so the two cannot drift; any other queue name is accepted and treated as x86_64."
           },
           "provisionPipeline": {
             "type": "boolean",

@@ -867,7 +867,7 @@ describe("ProjectGeneratorService", () => {
       expect(options.clusterId).toBe("test-cluster");
       // The bootstrap (pipeline-upload) step must name the fleet queue: the
       // repository file's own queues are not read until after it runs.
-      expect(options.queue).toBe("mac-studio-linux");
+      expect(options.queue).toBe("ryzen-linux");
 
       // The first build uses the initial commit sha, not just the branch.
       expect(service.services.buildkite.triggerBuild).toHaveBeenCalledWith(
