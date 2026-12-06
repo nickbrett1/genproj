@@ -329,6 +329,32 @@ describe("Buildkite file generation", () => {
     expect(content).not.toMatch(/key: docker_publish[\s\S]*?docker#v5\.13\.0/);
   });
 
+  it("cleans up the publish builder with `buildx rm` alone", async () => {
+    // `docker buildx rm -f <builder>` already removes the buildkit container
+    // and its buildx_buildkit_*_state volume. The trap used to also run
+    // `docker volume rm "buildx_buildkit_$0_state"`, but `$0` is the shell
+    // name, so the volume name was wrong and the command was always a no-op.
+    const files = await generateAllFiles({
+      name: "demo",
+      registryNamespace: "nickbrett1",
+      capabilities: [
+        "buildkite",
+        "devcontainer-node",
+        "docker-container",
+        "docker",
+      ],
+      configuration: { buildkite: {} },
+    });
+    const content = pipelineFrom(files).content;
+    const step = content.slice(content.indexOf("key: docker_publish"));
+
+    expect(step).toContain(
+      `trap 'docker buildx rm -f "$$BUILDX_BUILDER_NAME" >/dev/null 2>&1 || true' EXIT`,
+    );
+    expect(step).not.toContain("$0");
+    expect(step).not.toMatch(/docker volume rm/);
+  });
+
   it("resolves the publish credentials from Doppler when doppler is selected", async () => {
     // The preferred channel: the registry token stays out of the agent's
     // environment hook, where every job on the fleet could read it. Selected by

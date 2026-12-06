@@ -2649,7 +2649,10 @@ function _applyDockerContainerConfig(
             # and their multi-GB BuildKit state volumes leaked (mac-studio,
             # 2026-09-23: ~38 GiB of orphaned buildx_buildkit_*_state volumes).
             trap 'exit 143' TERM INT
-            trap 'docker buildx rm -f "$$BUILDX_BUILDER_NAME" >/dev/null 2>&1 || true; docker volume rm "buildx_buildkit_$$\${BUILDX_BUILDER_NAME}0_state" >/dev/null 2>&1 || true' EXIT
+            # \`buildx rm\` removes the builder's buildkit container too, and with it
+            # the buildx_buildkit_*_state volume - there is no separate volume to
+            # delete.
+            trap 'docker buildx rm -f "$$BUILDX_BUILDER_NAME" >/dev/null 2>&1 || true' EXIT
             docker buildx create --bootstrap --name "$$BUILDX_BUILDER_NAME" >/dev/null
             docker buildx build --builder "$$BUILDX_BUILDER_NAME" --platform ${buildPlatforms} \\
               --cache-from type=registry,ref=$CACHE_REF \\
@@ -4233,7 +4236,9 @@ ${dockerCredentialCommands}
         # their multi-GB BuildKit state volumes leaked (mac-studio, 2026-09-23:
         # ~38 GiB of orphaned buildx_buildkit_*_state volumes).
         trap 'exit 143' TERM INT
-        trap 'docker buildx rm -f "$$BUILDX_BUILDER_NAME" >/dev/null 2>&1 || true; docker volume rm "buildx_buildkit_$$\${BUILDX_BUILDER_NAME}0_state" >/dev/null 2>&1 || true' EXIT
+        # \`buildx rm\` removes the builder's buildkit container too, and with it the
+        # buildx_buildkit_*_state volume - there is no separate volume to delete.
+        trap 'docker buildx rm -f "$$BUILDX_BUILDER_NAME" >/dev/null 2>&1 || true' EXIT
         # Skip if this commit is already published: the release step's ls-remote
         # guard, for an image. Only a positive answer skips - if the registry
         # cannot be reached the push still runs, because "could not ask" must

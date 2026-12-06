@@ -402,6 +402,29 @@ describe("capability-template-utils", () => {
         "--label org.opencontainers.image.revision=$CIRCLE_SHA1",
       );
     });
+
+    it("should clean the docker-publish builder with `buildx rm` alone", () => {
+      // `docker buildx rm -f <builder>` also removes the builder's buildkit
+      // container and its state volume, so no `docker volume rm` belongs here.
+      // The old one built the volume name from `$0` (the shell name), so it
+      // never matched a real buildx_buildkit_*_state volume.
+      const context = {
+        capabilities: ["circleci", "docker-container"],
+        configuration: { circleci: {} },
+        projectName: "cache-app",
+        registryNamespace: "nickbrett1",
+      };
+      const job = getCapabilityTemplateData(
+        "circleci",
+        context,
+      ).deployJobDefinition;
+
+      expect(job).toContain(
+        `trap 'docker buildx rm -f "$$BUILDX_BUILDER_NAME" >/dev/null 2>&1 || true' EXIT`,
+      );
+      expect(job).not.toContain("$0");
+      expect(job).not.toMatch(/docker volume rm/);
+    });
   });
 
   describe("getDependabotTemplateData", () => {
