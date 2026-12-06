@@ -2973,13 +2973,24 @@ ${indent}done
 
 /**
  * Queue declaration shared by every generated step.
+ *
+ * `macos` adds the `os: macos` agent tag instead of switching queue: the fleet
+ * has one queue now, and the tag is what still pins a step that needs Apple
+ * silicon (a native darwin link, or the smoke gate that runs one) to the only
+ * agent that can do it. A tag is a *requirement* on the host, whereas the queue
+ * is only where the job is offered - which is exactly the distinction the two
+ * per-platform queue names used to blur.
+ *
  * @param {string} queue - Agent queue
+ * @param {Object} [options] - Step options
+ * @param {boolean} [options.macos] - Whether the step needs Apple silicon
  * @returns {string} YAML fragment
  */
-function _bkAgents(queue) {
+function _bkAgents(queue, { macos = false } = {}) {
+  const tag = macos ? "      os: macos\n" : "";
   return `    agents:
       queue: ${queue}
-`;
+${tag}`;
 }
 
 /**
@@ -3000,89 +3011,74 @@ function _bkDockerPlugin(
   envNames = [],
   commandYaml = "",
   extraYaml = "",
-  queue = DEFAULT_BUILD_QUEUE,
 ) {
-  const envBlock = envNames.length
-    ? `          environment:
-${envNames.map((name) => `            - ${name}`).join("\n")}
-`
-    : "";
-  // The platform is DERIVED from the queue, never passed separately: the two
-  // describe one fact (which hosts run this step), and pinning them
-  // independently is how a step ends up forcing QEMU emulation on the other
-  // fleet. Without the pin docker resolves a multi-arch tag to the host's
-  // architecture anyway, but a digest-pinned or single-arch tag would silently
-  // run emulated, and native modules would be built for the wrong architecture.
-  const platform = containerPlatformForQueue(queue);
+  // Git inside a ROOT container refuses a checkout owned by someone else:
+  // native Linux docker runs the step container as root while the agent's uid
+  // owns /workdir, so every `git` call died with "fatal: detected dubious
+  // ownership in repository at '/workdir'". These three tell git that tree is
+  // fine. They are written as NAME=value rather than forwarded by name,
+  // because the value IS the fix and no agent sets them; and they have to live
+  // in the plugin's `environment:` list, since a step-level `env:` never
+  // reaches the container.
+  const gitSafeDirectory = [
+    "GIT_CONFIG_COUNT=1",
+    "GIT_CONFIG_KEY_0=safe.directory",
+    "GIT_CONFIG_VALUE_0=*",
+  ];
+  const environment = [...envNames, ...gitSafeDirectory];
+  const envBlock = `          environment:
+${environment.map((entry) => `            - ${entry}`).join("\n")}
+`;
+  const platform = containerPlatformForQueue();
   return `      - docker#v5.13.0:
           image: "${image}"
-          # Pinned to the architecture of the hosts behind \`${queue}\`. A
-          # multi-arch tag would otherwise be resolved by the daemon, and a
-          # mismatch runs the whole step emulated (with a warning, and native
-          # modules built for the wrong architecture).
+          # One queue, two host architectures behind it: native on the x86_64
+          # agents, emulated when the job spills over to the Mac. The pin keeps
+          # the step's architecture constant across both; unpinned, a
+          # multi-arch tag would be resolved by whichever daemon picked the job
+          # up, and native modules would be built for that host instead.
           platform: ${platform}
           workdir: /workdir
 ${extraYaml}${envBlock}${commandYaml}`;
 }
 
 /**
- * The arm64 queue: Apple-silicon hosts whose containers are linux/arm64.
+ * The one queue every generated step is dispatched to.
  *
- * Two roles, one value, deliberately. It is the queue a step that links a
- * darwin binary (and, separately, the darwin smoke gate that runs one) is
- * dispatched to *whatever* the project names, because those steps run natively
- * on the Mac hosts and cannot run on a Linux-only queue. It is ALSO a valid
- * value for `buildkite.queue`, for a project that genuinely needs arm64
- * containers.
+ * The fleet is a SINGLE Buildkite queue shared by every agent: the x86_64
+ * hosts take jobs first (higher priority) and the Apple-silicon host catches
+ * the overflow and runs the same amd64 container emulated. The platform is
+ * therefore no longer encoded in the queue name, and a step that targets an
+ * older per-platform queue (`ryzen-linux`, `mac-studio-linux`) is never
+ * scheduled at all - no agent is registered to those any more.
  *
- * The name is slightly misleading on purpose, and worth stating:
- * `mac-studio-linux` names the *containers* the queue's steps run in, not its
- * hosts. Those hosts are Macs (darwin/arm64), and a step with no docker plugin
- * runs natively on them - which is the whole reason a darwin target works here
- * at all.
+ * What a step needs from its HOST is expressed as an agent tag instead
+ * (`os: macos`), so a step that genuinely needs Apple silicon - linking or
+ * running a darwin binary - still reaches the Mac without a second queue.
  */
-export const MACOS_QUEUE = "mac-studio-linux";
-
-/**
- * The x86_64 queue: a Linux box whose containers are linux/amd64.
- *
- * The capacity-limited Mac Studio queue (OrbStack reserves most of its RAM and
- * its agent runs with spawn=1) should not be the default for ordinary test
- * steps, so new projects start here. `MACOS_QUEUE` stays selectable for the
- * projects that need arm64 containers.
- */
-export const LINUX_X86_QUEUE = "ryzen-linux";
+export const LINUX_CI_QUEUE = "linux-ci";
 
 /**
  * The queue a generated project uses when it names none. One value, and the
  * only place the default is decided.
  */
-export const DEFAULT_BUILD_QUEUE = LINUX_X86_QUEUE;
+export const DEFAULT_BUILD_QUEUE = LINUX_CI_QUEUE;
 
 /**
- * The container platform each known queue's hosts run.
+ * The `platform:` value for a generated container step.
  *
- * The queue and the `platform:` pin on every docker plugin are two views of one
- * fact, so this table is the single source and `containerPlatformForQueue`
- * derives the pin from the queue. An unknown queue keeps the x86_64 default so
- * a custom queue is not silently pinned to the wrong (arm64) architecture.
- */
-const QUEUE_CONTAINER_PLATFORMS = {
-  [LINUX_X86_QUEUE]: "linux/amd64",
-  [MACOS_QUEUE]: "linux/arm64",
-};
-
-/**
- * The `platform:` value for a Buildkite queue.
+ * Always `linux/amd64`. On the x86_64 agents that is native; a job that spills
+ * over to the Mac runs the same container under QEMU. The pin must NOT follow
+ * the queue any more: the one queue has both kinds of host behind it, so
+ * deriving the pin from it would only produce a value that matches half the
+ * fleet. Without a pin, docker resolves a multi-arch tag to the host's own
+ * architecture and a step silently changes architecture as it moves between
+ * agents.
  *
- * @param {string} queue - Agent queue name
- * @returns {string} A docker `platform` value (`linux/amd64` or `linux/arm64`)
+ * @returns {string} A docker `platform` value
  */
-export function containerPlatformForQueue(queue) {
-  return (
-    QUEUE_CONTAINER_PLATFORMS[queue] ??
-    QUEUE_CONTAINER_PLATFORMS[LINUX_X86_QUEUE]
-  );
+export function containerPlatformForQueue() {
+  return "linux/amd64";
 }
 
 /**
@@ -3110,7 +3106,8 @@ const RELEASE_PAYLOAD_ROOT = "payload";
  * because the *payload* assembled from its output is darwin - the step itself
  * still produces a portable wheel or bundle and stays a container.
  *
- * The same predicate decides the queue: see {@link MACOS_QUEUE}.
+ * The same predicate decides the agent TAG: a native darwin step carries
+ * `os: macos` (see {@link _bkAgents}), not a queue of its own.
  *
  * @param {string} target - A release target label
  * @returns {boolean} Whether the target names darwin
@@ -3338,10 +3335,10 @@ ${envKeys.map((name) => `      ${name}: ${env[name]}`).join("\n")}
   // the label alone made a python build native, where it cannot pip-install
   // into Homebrew's PEP-668-managed interpreter at all.
   //
-  // The two consequences, when the step is native: no docker plugin (the plugin
-  // would run it in a Linux container, where a macOS binary cannot be linked)
-  // and the macOS queue rather than the project's - a project that moved its
-  // containers to a Linux queue must not take its native build with them.
+  // When the step is native: no docker plugin (the plugin would run it in a
+  // Linux container, where a macOS binary cannot be linked) and the `os: macos`
+  // agent tag rather than a queue of its own - the tag is what keeps it on the
+  // one Apple-silicon agent now that every step shares a single queue.
   const nativeDarwin = unit.platformBinary && isDarwinTarget(unit.target || "");
   // The step's `env:` values do not enter the container on their own - only the
   // names listed in the plugin's `environment:` do, and they take their value
@@ -3351,7 +3348,7 @@ ${envKeys.map((name) => `      ${name}: ${env[name]}`).join("\n")}
   const buildPlugins = nativeDarwin
     ? ""
     : `    plugins:
-${_bkDockerPlugin(image, envKeys, "", "", queue)}`;
+${_bkDockerPlugin(image, envKeys)}`;
   const dependencies = [
     ...(hasGitGuardian ? ["secret_scan"] : []),
     ...extraDependencies,
@@ -3363,7 +3360,7 @@ ${_bkDockerPlugin(image, envKeys, "", "", queue)}`;
   return `
   - label: "${unit.label}"
     key: ${unit.key}
-${buildDependsOn}${_bkAgents(nativeDarwin ? MACOS_QUEUE : queue)}${buildEnv}${buildArtifacts}${buildPlugins}    commands:
+${buildDependsOn}${_bkAgents(queue, { macos: nativeDarwin })}${buildEnv}${buildArtifacts}${buildPlugins}    commands:
 ${buildCommands}
 `;
 }
@@ -3403,9 +3400,13 @@ function smokeStepKey(target) {
  * @param {boolean} options.assemblePayload - Whether the build output must be
  * assembled into a payload root before it can run (the singular, non-rust
  * case). A rust build links its payload directly, so it is false there.
+ * @param {string} [options.queue] - The agent queue (the shared fleet queue)
  * @returns {string} The step, as YAML
  */
-function renderSmokeStep(unit, { assemblePayload } = {}) {
+function renderSmokeStep(
+  unit,
+  { assemblePayload, queue = DEFAULT_BUILD_QUEUE } = {},
+) {
   const roots = unit.artifactPaths.map((p) => p.replace(/\/\*\*$/, ""));
   const patterns = unit.artifactPaths.map((p) => `"${p}"`).join(" ");
   // A unit whose build output is not already a payload root — every singular
@@ -3434,9 +3435,7 @@ function renderSmokeStep(unit, { assemblePayload } = {}) {
     # from main, and a native Mac job on every branch buys nothing the release
     # gate does not already cover.
     if: build.branch == "main"
-    agents:
-      queue: ${MACOS_QUEUE}
-    env:
+${_bkAgents(queue, { macos: true })}    env:
       RELEASE_TARGET: ${unit.target}
     commands:
       - |
@@ -3563,13 +3562,11 @@ function getBuildkiteTemplateData(context) {
   const playwrightImage =
     "mcr.microsoft.com/playwright:v1.63.0-jammy@sha256:167d0506cfbe3c294fb214b2d11737326eeee028aa611fa1ba538e5057675847";
   // The Playwright image is multi-arch but lays Chromium out under an
-  // architecture-specific directory. Derive it from the same queue the step is
-  // dispatched to, or an amd64 step points CHROME_PATH at a binary that is not
-  // in the image.
-  const chromiumPath =
-    containerPlatformForQueue(queue) === "linux/arm64"
-      ? "/ms-playwright/chromium-1243/chrome-linux-arm64/chrome"
-      : "/ms-playwright/chromium-1243/chrome-linux/chrome";
+  // architecture-specific directory. Every container step is pinned to
+  // linux/amd64 (see containerPlatformForQueue), so the amd64 path is the only
+  // one that can be right; the arm64 path would point CHROME_PATH at a binary
+  // that is not in the amd64 image.
+  const chromiumPath = "/ms-playwright/chromium-1243/chrome-linux/chrome";
 
   // A generated project has a package.json but NO package-lock.json, so a bare
   // `npm ci` fails outright ("can only install with an existing
@@ -3691,7 +3688,6 @@ ${_bkDockerPlugin(
           command: ["ggshield", "secret", "scan", "path", "."]
 `,
   "",
-  queue,
 )}`);
   }
 
@@ -3749,7 +3745,7 @@ ${_bkDockerPlugin(
   - label: ":svelte: Build frontend (${svelteDirectory})"
     key: ${frontendStepKey}
 ${hasGitGuardian ? "    depends_on:\n      - secret_scan\n" : ""}${_bkAgents(queue)}    plugins:
-${_bkDockerPlugin(images.node, [], "", "", queue)}    commands:
+${_bkDockerPlugin(images.node)}    commands:
       - cd ${svelteDirectory}
       - ${npmActivate}
       - ${npmInstall}
@@ -3780,7 +3776,7 @@ ${_bkDockerPlugin(images.node, [], "", "", queue)}    commands:
     ? buildUnits.filter((unit) => unit.target && isDarwinTarget(unit.target))
     : [];
   for (const unit of darwinBuildUnits) {
-    steps.push(renderSmokeStep(unit, { assemblePayload }));
+    steps.push(renderSmokeStep(unit, { assemblePayload, queue }));
   }
 
   // Every step that consumes the build's output depends on all of its steps,
@@ -3812,7 +3808,7 @@ ${[
   - label: ":chrome: Lighthouse CI"
     key: lighthouse
 ${buildDependencies}${branchGating ? '    if: build.branch == "main"\n' : ""}${_bkAgents(queue)}    plugins:
-${_bkDockerPlugin(playwrightImage, ["CHROME_PATH"], "", "", queue)}    # CHROME_PATH must be listed as a NAME in the plugin's environment: above.
+${_bkDockerPlugin(playwrightImage, ["CHROME_PATH"])}    # CHROME_PATH must be listed as a NAME in the plugin's environment: above.
     # A step-level env: value never enters the container.
     env:
       CHROME_PATH: ${chromiumPath}
@@ -3907,7 +3903,6 @@ ${dopplerCliInstallCommands("        ")}      - |
       ],
       "",
       "",
-      queue,
     );
 
     steps.push(`
@@ -3937,7 +3932,6 @@ ${_bkDockerPlugin(
   ],
   "",
   "",
-  queue,
 )}    commands:
       - ${npmActivate}
       - ${npmInstall}
@@ -4346,6 +4340,19 @@ ${dopplerCliInstallCommands("        ")}      - |
       ...(releaseArtifactPaths.length
         ? ["BUILDKITE_AGENT_ACCESS_TOKEN", "BUILDKITE_BUILD_ID"]
         : []),
+      // The release step runs \`git fetch --tags\`, \`git tag\` and \`git push\`
+      // inside the container. On the macOS agents Docker rewrites the ownership
+      // of the /workdir bind mount; a native Linux agent keeps the host uid, so
+      // git refuses the checkout it was just handed with "fatal: detected
+      // dubious ownership in repository at '/workdir'" and the release dies
+      // before it can tag anything. These are git's own
+      // config-from-environment settings, so every git call in the step --
+      // including the ones inside scripts -- accepts the mount.
+      "GIT_CONFIG_COUNT=2",
+      "GIT_CONFIG_KEY_0=safe.directory",
+      "GIT_CONFIG_VALUE_0=/workdir",
+      "GIT_CONFIG_KEY_1=safe.directory",
+      "GIT_CONFIG_VALUE_1=*",
     ];
 
     // Assemble the payload root from the bytes the build step uploaded, using
@@ -4382,7 +4389,7 @@ ${releaseDependencies}    if: build.branch == "main"
     concurrency: 1
     concurrency_group: "${releaseConcurrencyGroup}"
 ${_bkAgents(queue)}    plugins:
-${_bkDockerPlugin(image, releaseEnv, "", "", queue)}    commands:
+${_bkDockerPlugin(image, releaseEnv)}    commands:
 ${installGh}${releaseToken}      - |
         # The version is a patch bump of the newest existing tag, so there is no
         # version file to keep in sync and no bookkeeping to forget.

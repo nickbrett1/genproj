@@ -3,7 +3,7 @@
 `pipeline.yml` in this directory is the source of truth for this project's CI.
 The pipeline object in Buildkite carries a one-line wrapper that uploads this
 file, so edits take effect on the next push — there is nothing to change in the
-Buildkite UI. That wrapper is dispatched to `mac-studio-linux` as well: it runs
+Buildkite UI. That wrapper is dispatched to `linux-ci` as well: it runs
 _before_ this file is read, so it cannot inherit the queue from the steps below,
 and it is pinned explicitly so a build never lands on a shared cloud agent.
 
@@ -29,10 +29,12 @@ the whole file and silently drop the hand-maintained steps.
 
 ## How a build runs
 
-- **Queue:** `mac-studio-linux` — the pipeline is dispatched to that
-  self-hosted agent, not to a cloud fleet.
-- **Image:** `node:22-bookworm` for the build, lint and test steps (public;
-  pick an arm64 image, the fleet is Apple silicon).
+- **Queue:** `linux-ci` — the one shared fleet queue, not a cloud fleet. The
+  x86_64 agents take jobs first and the Apple-silicon agent catches the
+  overflow; a step that needs Apple silicon says so with `os: macos`.
+- **Image:** `node:22-bookworm` for the build, lint and test steps (public).
+  Container steps pin `platform: linux/amd64` — native on the x86_64 agents,
+  emulated under QEMU when a job spills over to the Mac.
 - **Steps:** install, then build, lint and test — in a **single job on purpose**.
   The install is the dominant fixed cost, so it is paid once rather than once
   per step.

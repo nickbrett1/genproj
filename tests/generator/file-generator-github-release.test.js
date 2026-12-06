@@ -471,27 +471,30 @@ describe("per-target release builds", () => {
     );
   });
 
-  it("keeps a darwin target off a queue that only runs containers", async () => {
-    // The queue is where the *containers* run, so a project moving it to a
-    // Linux queue is not asking for its darwin build to move with it: that
-    // build has no container to run in.
+  it("tags a darwin target for Apple silicon instead of moving its queue", async () => {
+    // The fleet is one shared queue. What a native darwin step needs is a
+    // HOST property, so it asks for it with the `os: macos` agent tag while
+    // staying on the project's queue: an untagged step would be picked up by
+    // any agent, and the x86_64 ones cannot link a Mach-O.
     const yaml = pipeline(
       await rust([DARWIN, MUSL], { buildkite: { queue: "linux-medium" } }),
     );
 
-    expect(buildStep(yaml, DARWIN)).toContain("queue: mac-studio-linux");
+    expect(buildStep(yaml, DARWIN)).toContain("queue: linux-medium");
+    expect(buildStep(yaml, DARWIN)).toContain("os: macos");
     expect(buildStep(yaml, MUSL)).toContain("queue: linux-medium");
+    expect(buildStep(yaml, MUSL)).not.toContain("os: macos");
   });
 
-  it("leaves a project with no darwin target on its configured queue", async () => {
-    // The override belongs to the darwin step alone: a pipeline of Linux
-    // targets is not quietly split across two queues.
+  it("leaves a project with no darwin target untagged", async () => {
+    // The tag belongs to the darwin step alone: a pipeline of Linux targets is
+    // not quietly pinned to the single Mac agent.
     const yaml = pipeline(
       await rust([MUSL], { buildkite: { queue: "linux-medium" } }),
     );
 
     expect(yaml).toContain("queue: linux-medium");
-    expect(yaml).not.toContain("queue: mac-studio-linux");
+    expect(yaml).not.toContain("os: macos");
   });
 
   it("maps the toolchain architecture from the target, not the container", async () => {
@@ -775,10 +778,10 @@ describe("a single platform-specific artifact", () => {
       }),
     );
 
-    // The rust matrix build links a Mach-O: native, on the macOS queue.
+    // The rust matrix build links a Mach-O: native, and tagged os: macos.
     const rustBuild = stepByKey(plural, "build_aarch64_apple_darwin");
     expect(rustBuild).not.toContain("docker#v5.13.0");
-    expect(rustBuild).toContain("queue: mac-studio-linux");
+    expect(rustBuild).toContain("os: macos");
 
     // The python build produces a portable wheel: containerised.
     expect(buildStep(singular)).toContain("docker#v5.13.0");
@@ -798,7 +801,8 @@ describe("a single platform-specific artifact", () => {
 
     const smoke = stepByKey(yaml, "smoke_aarch64_apple_darwin");
     expect(smoke).not.toContain("docker#v5.13.0");
-    expect(smoke).toContain("queue: mac-studio-linux");
+    expect(smoke).toContain("queue: linux-medium");
+    expect(smoke).toContain("os: macos");
     expect(smoke).toContain("depends_on:\n      - build");
     expect(smoke).toContain(`RELEASE_TARGET: ${DARWIN}`);
     // The build output is a wheel, not a payload root: the gate assembles one

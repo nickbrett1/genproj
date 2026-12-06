@@ -831,8 +831,8 @@
         "properties": {
           "queue": {
             "type": "string",
-            "default": "ryzen-linux",
-            "description": "Buildkite agent queue the generated pipeline targets. Known values are `ryzen-linux` (x86_64, the default) and `mac-studio-linux` (Apple-silicon arm64, for projects that need arm64 containers). The container `platform` is derived from this value, so the two cannot drift; any other queue name is accepted and treated as x86_64."
+            "default": "linux-ci",
+            "description": "Buildkite agent queue the generated pipeline targets. The fleet has ONE shared queue, `linux-ci`, and that default should normally stay: the x86_64 agents take jobs first and the single Apple-silicon agent catches the overflow. The platform is no longer encoded in the queue name - a step that needs Apple silicon is pinned with the `os: macos` agent tag instead of a separate queue - and every container step keeps `platform: linux/amd64`, which is native on x86_64 and emulated under QEMU when a job spills over to the Mac. Older per-platform queues such as `ryzen-linux` and `mac-studio-linux` have no agent registered to them, so a pipeline targeting one is never scheduled; any other name is accepted for a project with a fleet of its own."
           },
           "provisionPipeline": {
             "type": "boolean",

@@ -9,13 +9,15 @@ and it is pinned explicitly so a build never lands on a shared cloud agent.
 
 ## How a build runs
 
-- **Queue:** `{{buildkiteQueue}}` — the pipeline is dispatched to that
-  self-hosted agent, not to a cloud fleet.
-- **Image:** `{{buildkiteImage}}` for the build, lint and test steps (public,
-  and matched to the queue's architecture). Each step pins the matching
-  `platform`: `linux/amd64` on the default x86_64 queue (`ryzen-linux`), or
-  `linux/arm64` on the Apple-silicon queue (`mac-studio-linux`). Pick an image
-  that carries the same architecture, or docker runs the step emulated.
+- **Queue:** `{{buildkiteQueue}}` — the pipeline is dispatched to that shared
+  fleet queue, not to a cloud fleet. The platform is deliberately _not_ in the
+  queue name: the x86_64 agents take jobs first and the Apple-silicon agent
+  catches the overflow, so one queue serves both.
+- **Image:** `{{buildkiteImage}}` for the build, lint and test steps (public).
+  Each container step pins `platform: linux/amd64` — native on the x86_64
+  agents, and emulated under QEMU on the occasions a job spills over to the Mac.
+  The pin is what keeps a step on one architecture whichever host picks it up;
+  pick an image that carries amd64.
 - **Steps:** install, then build, lint and test — in a **single job on purpose**.
   The install is the dominant fixed cost, so it is paid once rather than once
   per step.
@@ -49,14 +51,13 @@ without it:
    the machine and not only in the image — for a rust target that means `rustup`,
    `cargo` and the Xcode command line tools, reachable from the agent's own
    `PATH` (a job inherits the agent process's environment, not your shell's).
-   That step also ignores `buildkite.queue`: it is dispatched to the macOS queue
-   (`mac-studio-linux`, which names the queue's containers rather than its
-   hosts), because moving `buildkite.queue` to a Linux queue must not move a
-   build that cannot run there. The **smoke gate** below runs the same way —
-   native, on the macOS queue — so whatever executes the payload (`bin/` in
-   `scripts/smoke-launch.sh`) has to be on that host too, and the step fetches
-   the build's artifacts with `buildkite-agent`, which a native step can do and a
-   containerised one cannot.
+   That step carries the `os: macos` **agent tag** instead of a queue of its
+   own: the fleet runs one shared queue, so a tag is how a step that needs Apple
+   silicon still reaches the only agent that can run it. The **smoke gate**
+   below runs the same way — native, tagged `os: macos` — so whatever executes
+   the payload (`bin/` in `scripts/smoke-launch.sh`) has to be on that host too,
+   and the step fetches the build's artifacts with `buildkite-agent`, which a
+   native step can do and a containerised one cannot.
 4. **The secret scan runs natively.** `gitleaks git` walks the repository's
    full history, which only the agent's checkout has, so that step is
    deliberately not containerised. It needs `curl` (or `wget`) and a writable
@@ -65,7 +66,13 @@ without it:
 5. **Secrets, delivered to the job environment** by the agent's `environment`
    hook. A step-level `env:` value does **not** reach the container — only names
    listed in the docker plugin's `environment:` list do. This is the most common
-   way a working step mysteriously loses its credentials.
+   way a working step mysteriously loses its credentials. The same list already
+   carries `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_0` and `GIT_CONFIG_VALUE_0`: on
+   native Linux docker the step container runs as root while the checkout
+   belongs to the agent's uid, so without them every `git` call inside the
+   container dies with `fatal: detected dubious ownership in repository at
+   '/workdir'`. They are set by the generated pipeline, so nothing has to be
+   added to the agent.
 
 ## Secrets each contributed step needs
 

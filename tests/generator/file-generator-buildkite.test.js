@@ -21,7 +21,7 @@ describe("Buildkite file generation", () => {
     expect(pipeline).toBeDefined();
     expect(readmeFrom(files)).toBeDefined();
 
-    expect(pipeline.content).toContain("queue: ryzen-linux");
+    expect(pipeline.content).toContain("queue: linux-ci");
     expect(pipeline.content).toContain("platform: linux/amd64");
     expect(pipeline.content).toContain("node:22-bookworm");
     expect(pipeline.content).toContain(
@@ -43,7 +43,7 @@ describe("Buildkite file generation", () => {
     });
     const pipeline = pipelineFrom(files);
     expect(pipeline.content).toContain("queue: my-queue");
-    expect(pipeline.content).not.toContain("queue: ryzen-linux");
+    expect(pipeline.content).not.toContain("queue: linux-ci");
     // An unknown queue is treated as x86_64 rather than silently inheriting
     // the arm64 pin.
     expect(pipeline.content).toContain("platform: linux/amd64");
@@ -454,34 +454,44 @@ describe("Buildkite file generation", () => {
   });
 
   it("pins the container platform to the fleet architecture", async () => {
-    // The default x86_64 queue must pin amd64, or docker resolves a multi-arch
-    // tag the other way and runs steps emulated on the x86 fleet.
+    // The one shared queue has both host architectures behind it, so every
+    // container step must pin amd64: native on the x86_64 agents, emulated
+    // under QEMU when the job spills over to the Mac. Unpinned, docker would
+    // resolve a multi-arch tag to whichever host picked the job up.
     const files = await generate(["buildkite", "devcontainer-node"], {
       buildkite: {},
     });
-    expect(pipelineFrom(files).content).toContain("platform: linux/amd64");
+    const content = pipelineFrom(files).content;
+    expect(content).toContain("platform: linux/amd64");
+    expect(content).not.toContain("platform: linux/arm64");
   });
 
-  it("derives the platform pin from the queue, for both fleet queues", async () => {
-    // The queue and the platform describe one fact, so a project that asks for
-    // the arm64 queue must get arm64 pins on every containerised step - not the
-    // x86 default, and not a pin that disagrees with the queue.
-    const x86 = await generate(["buildkite", "devcontainer-node"], {
-      buildkite: { queue: "ryzen-linux" },
+  it("keeps the amd64 pin when a project names its own queue", async () => {
+    // The platform is no longer derived from the queue: one queue serves both
+    // architectures now, so a custom queue name must not change the pin (and a
+    // step must not silently switch architecture as it moves between agents).
+    const files = await generate(["buildkite", "devcontainer-node"], {
+      buildkite: { queue: "my-queue" },
     });
-    const arm = await generate(["buildkite", "devcontainer-node"], {
-      buildkite: { queue: "mac-studio-linux" },
+    const content = pipelineFrom(files).content;
+    expect(content).toContain("queue: my-queue");
+    expect(content).toContain("platform: linux/amd64");
+    expect(content).not.toContain("platform: linux/arm64");
+  });
+
+  it("tells git inside a root container that the checkout is safe", async () => {
+    // On native Linux docker the step container runs as root while the checkout
+    // is owned by the agent's uid, so a bare `git` call dies with
+    // "fatal: detected dubious ownership in repository at '/workdir'". The three
+    // values have to be in the PLUGIN's environment list: a step-level `env:`
+    // never reaches the container.
+    const files = await generate(["buildkite", "devcontainer-node"], {
+      buildkite: {},
     });
-
-    const x86Pipeline = pipelineFrom(x86).content;
-    expect(x86Pipeline).toContain("queue: ryzen-linux");
-    expect(x86Pipeline).toContain("platform: linux/amd64");
-    expect(x86Pipeline).not.toContain("platform: linux/arm64");
-
-    const armPipeline = pipelineFrom(arm).content;
-    expect(armPipeline).toContain("queue: mac-studio-linux");
-    expect(armPipeline).toContain("platform: linux/arm64");
-    expect(armPipeline).not.toContain("platform: linux/amd64");
+    const content = pipelineFrom(files).content;
+    expect(content).toContain("- GIT_CONFIG_COUNT=1");
+    expect(content).toContain("- GIT_CONFIG_KEY_0=safe.directory");
+    expect(content).toContain("- GIT_CONFIG_VALUE_0=*");
   });
   it("emits YAML that actually parses, whatever the capability mix", async () => {
     // The pipeline is the artifact: an unquoted label that starts with a colon

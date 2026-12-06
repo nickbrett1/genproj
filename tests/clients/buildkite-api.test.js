@@ -55,9 +55,9 @@ describe("BuildkiteAPIService", () => {
     // any agent the cluster offers; the wrapper has to name the fleet itself.
     const wrapper = BuildkiteAPIService.configurationWrapper(
       undefined,
-      "mac-studio-linux",
+      "linux-ci",
     );
-    expect(wrapper).toContain("agents:\n      queue: mac-studio-linux");
+    expect(wrapper).toContain("agents:\n      queue: linux-ci");
     // ...and the queue block precedes the command it qualifies.
     expect(wrapper.indexOf("agents:")).toBeLessThan(
       wrapper.indexOf("command:"),
@@ -71,11 +71,11 @@ describe("BuildkiteAPIService", () => {
     await service.createPipeline("nick-brett", {
       name: "demo",
       repository: "https://github.com/nickbrett1/demo.git",
-      queue: "mac-studio-linux",
+      queue: "linux-ci",
     });
 
     const body = JSON.parse(service.makeRequest.mock.calls[0][1].body);
-    expect(body.configuration).toContain("queue: mac-studio-linux");
+    expect(body.configuration).toContain("queue: linux-ci");
   });
 
   it("reconciles the bootstrap queue on a pipeline that already exists", async () => {
@@ -100,22 +100,20 @@ describe("BuildkiteAPIService", () => {
     const result = await service.createPipeline("nick-brett", {
       name: "demo",
       repository: "https://github.com/nickbrett1/demo.git",
-      queue: "mac-studio-linux",
+      queue: "linux-ci",
     });
 
     expect(result.existed).toBe(true);
     const [endpoint, options] = makeRequest.mock.calls[2];
     expect(endpoint).toBe("/organizations/nick-brett/pipelines/demo");
     expect(options.method).toBe("PATCH");
-    expect(JSON.parse(options.body).configuration).toContain(
-      "queue: mac-studio-linux",
-    );
+    expect(JSON.parse(options.body).configuration).toContain("queue: linux-ci");
   });
 
   it("leaves a matching existing configuration untouched", async () => {
     const desired = BuildkiteAPIService.configurationWrapper(
       undefined,
-      "mac-studio-linux",
+      "linux-ci",
     );
     const createError = new Error(
       'Buildkite API error: 422 Unprocessable Entity - {"message":"Validation Failed","errors":[{"field":"name","message":"has already been taken"}]}',
@@ -132,7 +130,7 @@ describe("BuildkiteAPIService", () => {
     const result = await service.createPipeline("nick-brett", {
       name: "demo",
       repository: "https://github.com/nickbrett1/demo.git",
-      queue: "mac-studio-linux",
+      queue: "linux-ci",
     });
 
     expect(result.existed).toBe(true);
