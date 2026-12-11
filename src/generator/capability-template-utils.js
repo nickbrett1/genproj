@@ -1291,7 +1291,12 @@ export function servingHarnessSpec(context) {
   const outputDirectory = resolveSvelteOutputDirectory(context);
   return {
     language,
-    port: config.exposePort ?? 3000,
+    // Same resolution as the Dockerfile's EXPOSE/HEALTHCHECK and the compose
+    // port binding. Falling back to a literal here while the Dockerfile
+    // consulted the agent's listen port is how one project ended up with a
+    // process on 3000, an EXPOSE on another number and a healthcheck on a
+    // third. One expression, one home.
+    port: config.exposePort ?? resolveAgentListenPort(context) ?? 3000,
     staticDirectory: directory
       ? `${directory}/${outputDirectory}`
       : outputDirectory,
@@ -2154,7 +2159,12 @@ RUN cargo build --release`;
   if (healthcheckSetting.startsWith("http:")) {
     dockerHealthcheck = runtimeHasNode
       ? `HEALTHCHECK --interval=30s --timeout=${healthcheckTimeout} --start-period=10s CMD node -e "fetch('http://127.0.0.1:${exposePort}${healthcheckPath}').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"`
-      : `HEALTHCHECK --interval=30s --timeout=${healthcheckTimeout} --start-period=10s CMD curl -fsS http://127.0.0.1:${exposePort}${healthcheckPath} || exit 1`;
+      : // Shell form, so `${PORT:-<exposePort>}` is expanded at RUN time by the
+        // process that is actually listening. The harness reads PORT too, so a
+        // runtime override moves the probe and the server together instead of
+        // leaving the healthcheck pointing at a port nothing binds. No PORT set
+        // = the generated default, i.e. the same value as EXPOSE and compose.
+        `HEALTHCHECK --interval=30s --timeout=${healthcheckTimeout} --start-period=10s CMD curl -fsS "http://127.0.0.1:\${PORT:-${exposePort}}${healthcheckPath}" || exit 1`;
   } else if (healthcheckSetting.startsWith("command:")) {
     dockerHealthcheck = `HEALTHCHECK --interval=30s --timeout=${healthcheckTimeout} --start-period=10s CMD ${healthcheckSetting
       .slice("command:".length)
@@ -3755,6 +3765,18 @@ ${_bkDockerPlugin(
       : "";
   const needsFrontendBuild = svelteDirectory !== "";
   const frontendStepKey = "frontend_build";
+  // A non-node frontend ships a real unit suite only when the project also
+  // selected devcontainer-node: that is what injects vitest and the generated
+  // `tests/*.test.js` files. Without it the manifest's `test` is the npm
+  // placeholder, which fails by design - so a frontend_test step would be red
+  // on a fresh scaffold. A node primary already runs the suite inside its own
+  // build step (see `commands.node`), so this step exists only for the
+  // sub-build shape.
+  const frontendShipsTests =
+    needsFrontendBuild &&
+    caps.includes("devcontainer-node") &&
+    caps.includes("sveltekit");
+  const frontendTestKey = "frontend_test";
 
   if (needsFrontendBuild) {
     steps.push(`
@@ -3766,6 +3788,25 @@ ${_bkDockerPlugin(images.node)}    commands:
       - ${npmActivate}
       - ${npmInstall}
       - npm run build
+`);
+  }
+
+  // The generated frontend suite (`${svelteDirectory}/tests/*.test.js`, incl.
+  // app-html.test.js) was emitted but no pipeline ran it: `frontend_build` only
+  // builds. A unit-test failure now reports as its own red step rather than
+  // hiding behind - or being absent from - the build. `--run` because the
+  // docker plugin allocates a TTY and vitest would otherwise start in watch
+  // mode and hang; `CI=true` for the same reason the node build sets it.
+  if (frontendShipsTests) {
+    steps.push(`
+  - label: ":test_tube: Test frontend (${svelteDirectory})"
+    key: ${frontendTestKey}
+${hasGitGuardian ? "    depends_on:\n      - secret_scan\n" : ""}${_bkAgents(queue)}    plugins:
+${_bkDockerPlugin(images.node)}    commands:
+      - cd ${svelteDirectory}
+      - ${npmActivate}
+      - ${npmInstall}
+      - CI=true npm test -- --run
 `);
   }
 
@@ -3799,8 +3840,16 @@ ${_bkDockerPlugin(images.node)}    commands:
   // not just one: with targets declared the build is a matrix, and a release
   // that depended on a single target's step would attach whatever that one
   // produced and call the release complete.
+  // The unit-test step is a gate like the build: everything that consumes the
+  // build's output (smoke, publish, release, deploy) waits for it too, so a
+  // failing frontend suite cannot be published or deployed even though it does
+  // not need the frontend's build output.
+  const dependencyKeys = [
+    ...buildUnits.map((unit) => unit.key),
+    ...(frontendShipsTests ? [frontendTestKey] : []),
+  ];
   const buildDependencies = `    depends_on:
-${buildUnits.map((unit) => `      - ${unit.key}`).join("\n")}
+${dependencyKeys.map((key) => `      - ${key}`).join("\n")}
 `;
 
   // The release additionally depends on each darwin smoke gate, so the release
@@ -4068,7 +4117,21 @@ ${syncSecrets("preview")}`);
     // the runtime stage never copied answers 404 while every step stays green.
     // These assertions run only when the key is declared, so an existing
     // project's step is byte-identical.
-    const smokePaths = resolveSmokePaths(context);
+    // Default assertion for a project that serves a frontend: GET / must be
+    // 200 and return the built page. "Healthy" proves the process started, not
+    // that the image serves what it built - the exact shape of the quiet 503
+    // when the output directory and the COPY disagree. 200, not "answers at
+    // all", because a 404 for the index page is precisely the failure this
+    // catches. `/` is the one path every frontend-serving image has; a
+    // project's own API paths (`/api/...`) are app-specific, so they are
+    // declared via `smokePaths` rather than guessed.
+    const declaredSmokePaths = resolveSmokePaths(context);
+    const smokePaths =
+      declaredSmokePaths.length > 0
+        ? declaredSmokePaths
+        : hasFrontend(context)
+          ? [{ path: "/", expect: 200 }]
+          : [];
     const smokeNetworkMode = dcConfig.networkMode || "bridge";
     const smokeExposePort =
       dcConfig.exposePort ?? resolveAgentListenPort(context) ?? 3000;

@@ -141,8 +141,21 @@ describe("runtimeFiles: bad paths fail generation, not the image", () => {
 });
 
 describe("smokePaths: the pipeline asserts what is in the image", () => {
-  it("is absent by default: no publish flag, no assertion", async () => {
+  it("asserts the served page by default, not just 'healthy'", async () => {
+    // "healthy" proves the process started, not that the image serves what it
+    // built. A frontend-serving image always has `/`, so that is the default
+    // assertion; a project's own API paths are declared (see the next test).
     const { find } = await render(NODE);
+    const pipeline = find(".buildkite/pipeline.yml");
+    expect(pipeline).toContain("key: docker_smoke");
+    expect(pipeline).toContain('assert_smoke_path "/" "200"');
+    expect(pipeline).toContain('-p "127.0.0.1::3000"');
+  });
+
+  it("is absent for a project with no frontend to serve", async () => {
+    // A python project with a declared healthcheck gets the gate, but no
+    // frontend means no page to assert - and no guessed API path either.
+    const { find } = await render(PYTHON, { healthcheck: "http:/healthz" });
     const pipeline = find(".buildkite/pipeline.yml");
     expect(pipeline).toContain("key: docker_smoke");
     expect(pipeline).not.toContain("smokePath ");

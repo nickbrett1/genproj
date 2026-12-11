@@ -171,7 +171,7 @@ describe("Python Dockerfile (memo §2.2, §3.1, §3.2, §2.8)", () => {
     const dockerfile = files.find((f) => f.filePath === "Dockerfile");
     expect(dockerfile.content).toContain("HEALTHCHECK");
     expect(dockerfile.content).toContain(
-      "curl -fsS http://127.0.0.1:3001/healthz",
+      'curl -fsS "http://127.0.0.1:${PORT:-3001}/healthz"',
     );
 
     // Widget URL must match the declared health path (memo §2.8).

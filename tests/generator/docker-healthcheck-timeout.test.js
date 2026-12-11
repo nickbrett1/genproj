@@ -59,7 +59,9 @@ describe("docker HEALTHCHECK --timeout (split default + override)", () => {
       PYTHON_HTTP["docker-container"],
     );
     expect(content).toContain("HEALTHCHECK --interval=30s --timeout=10s");
-    expect(content).toContain("curl -fsS http://127.0.0.1:3000/healthz");
+    expect(content).toContain(
+      'curl -fsS "http://127.0.0.1:${PORT:-3000}/healthz"',
+    );
   });
 
   it("defaults a command: check to 3s (command site, unchanged)", async () => {

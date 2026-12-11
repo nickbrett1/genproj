@@ -115,7 +115,7 @@ describe("docker-container runtime follows the primary language", () => {
     const dockerfile = find("Dockerfile");
     expect(dockerfile).toContain("HEALTHCHECK");
     expect(dockerfile).toContain(
-      "CMD curl -fsS http://127.0.0.1:3000/healthz || exit 1",
+      'CMD curl -fsS "http://127.0.0.1:${PORT:-3000}/healthz" || exit 1',
     );
     expect(find("src/main.rs")).toContain(
       'const HEALTH_PATH: &str = "/healthz"',
@@ -149,7 +149,7 @@ describe("docker-container runtime follows the primary language", () => {
     expect(mainPy).toContain('STATIC_DIR = Path("web/dist")');
     // The Python runtime image serves with curl, like any non-node image.
     expect(find("Dockerfile")).toContain(
-      "CMD curl -fsS http://127.0.0.1:3000/healthz || exit 1",
+      'CMD curl -fsS "http://127.0.0.1:${PORT:-3000}/healthz" || exit 1',
     );
   });
 
@@ -371,5 +371,45 @@ describe("docker-compose environment block", () => {
       FEATURE_FLAG: "${FEATURE_FLAG}",
     });
     expect(compose).not.toContain("environment: {}");
+  });
+});
+
+describe("the harness cannot silently replace the app", () => {
+  const PY_FRONTEND = [
+    "devcontainer-python",
+    "devcontainer-node",
+    "sveltekit",
+    "docker-container",
+  ];
+
+  it("refuses to start when an app module sits beside it", async () => {
+    // Defect A: the container runs the generated harness. Adding app.py does
+    // not change the entry point, so `/api/*` 404s while health stays green.
+    // The harness now fails loudly instead of masquerading as the server.
+    const { find } = await renderFiles(PY_FRONTEND, { language: "python" });
+    const mainPy = find("src/demo/__main__.py");
+    expect(mainPy).toContain("APP_MODULE_NAMES");
+    expect(mainPy).toContain("def find_app_module()");
+    expect(mainPy).toContain("raise SystemExit(");
+    expect(mainPy).toContain("docker-container.command");
+    // The import is by file presence, so a broken app module is not mistaken
+    // for "no app".
+    expect(mainPy).toContain('here.joinpath(f"{name}.py").exists()');
+  });
+
+  it("puts the container port in exactly one place", async () => {
+    // Defect C: a configured exposePort must move EXPOSE, HEALTHCHECK, the
+    // harness default and the compose binding together. A literal 3000 in any
+    // one of them is the drift that made a published port reach nothing.
+    const { find } = await renderFiles(PY_FRONTEND, {
+      language: "python",
+      "docker-container": { exposePort: 8850 },
+    });
+    const dockerfile = find("Dockerfile");
+    expect(dockerfile).toContain("EXPOSE 8850");
+    expect(dockerfile).toContain("${PORT:-8850}");
+    expect(dockerfile).not.toContain("127.0.0.1:3000");
+    expect(find("src/demo/__main__.py")).toContain("DEFAULT_PORT = 8850");
+    expect(find("docker-compose.yml")).toContain('"8850:8850"');
   });
 });

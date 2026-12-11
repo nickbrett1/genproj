@@ -2,6 +2,13 @@
 # together with its GitHub webhook — without that webhook a push triggers
 # nothing at all, which is the failure mode to watch for.
 #
+# DO NOT HAND-EDIT: regeneration with `overwrite: true` replaces this file, so
+# a step or assertion added here is silently lost - including the assertion
+# that would have caught the regression. Which steps appear is driven by the
+# selected capabilities and their configuration (e.g. docker-container's
+# smokePaths). If this pipeline is genuinely app-owned, declare it:
+# `resolutions: {".buildkite/pipeline.yml": "keep"}`.
+#
 # Which steps appear here is decided by the capabilities the project selects:
 # the deployment capabilities contribute their deploy steps, secret-scan
 # (gitleaks, required) and gitguardian contribute secret scans, lighthouse-ci

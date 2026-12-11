@@ -151,6 +151,55 @@ describe("Buildkite file generation", () => {
     expect(build.depends_on).toContain("frontend_build");
   });
 
+  it("runs the generated frontend unit suite in its own step", async () => {
+    // The generated `web/tests/*.test.js` files existed but nothing ran them:
+    // `frontend_build` only builds. A failing assertion must read as a red
+    // test step, not hide behind the build.
+    const files = await generate(
+      [
+        "buildkite",
+        "devcontainer-python",
+        "devcontainer-node",
+        "sveltekit",
+        "docker-container",
+      ],
+      { language: "python" },
+    );
+    const parsed = parse(pipelineFrom(files).content);
+    const test = parsed.steps.find((step) => step.key === "frontend_test");
+    expect(test).toBeDefined();
+    expect(test.commands).toContain("cd web");
+    expect(test.commands).toContain("CI=true npm test -- --run");
+    // Separate from the build, and a gate on anything that publishes/ships.
+    expect(test.depends_on ?? []).not.toContain("frontend_build");
+    expect(
+      parsed.steps.find((step) => step.key === "docker_smoke").depends_on,
+    ).toContain("frontend_test");
+  });
+
+  it("omits the frontend test step when there is no generated suite", async () => {
+    // Plain svelte (no sveltekit) ships no test files, and without
+    // devcontainer-node the `test` script is the npm placeholder - a step
+    // running either would be red on a fresh project.
+    const noTests = await generate(
+      [
+        "buildkite",
+        "devcontainer-python",
+        "devcontainer-node",
+        "svelte",
+        "docker-container",
+      ],
+      { language: "python" },
+    );
+    expect(pipelineFrom(noTests).content).not.toContain("key: frontend_test");
+
+    const noVitest = await generate(
+      ["buildkite", "devcontainer-python", "sveltekit", "docker-container"],
+      { language: "python" },
+    );
+    expect(pipelineFrom(noVitest).content).not.toContain("key: frontend_test");
+  });
+
   it("explains itself rather than failing for a java project", async () => {
     // genproj generates a Java devcontainer but no build system, so there is
     // genuinely nothing to build yet. A step that fails on the first push

@@ -2639,13 +2639,27 @@ Binds 0.0.0.0:${harness.port}, answers GET ${harness.healthPath} with 200 and a
 JSON body ({"status": "ok"}), and serves the built frontend from
 ${harness.staticDirectory}. This is the *harness* genproj guarantees: the
 container comes up, serves the UI, and passes its own HEALTHCHECK. The wire
-protocol and business endpoints are yours - replace this module with your
-application.
+protocol and business endpoints are yours.
+
+READ THIS BEFORE ADDING AN APP. The image runs \`python -m <pkg>\`, which is
+THIS module. If you add a web app beside it (app.py / api.py / server.py, with a
+module-level \`app\` or a \`create_app()\` factory), this harness does not import
+it - the container keeps serving only the frontend and the health path, and
+every real route answers 404 while the healthcheck stays green. To serve your
+app instead, either replace this module, or set \`docker-container.command\` in
+the generation configuration to your server
+
+    "command": ["uvicorn", "<pkg>.app:app", "--host", "0.0.0.0", "--port", "${harness.port}"]
+
+(genproj then stops emitting this file, so regeneration cannot clobber it).
+As a backstop this module refuses to start when it can see such an app module,
+rather than masquerading as a server that answers 404.
 
 Standard library only, so the generated project keeps zero runtime
 dependencies.
 """
 
+import importlib
 import os
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -2679,7 +2693,49 @@ class Handler(SimpleHTTPRequestHandler):
         """Keep the default one-line-per-request stderr logging quiet."""
 
 
+APP_MODULE_NAMES = ("app", "api", "server")
+
+
+def find_app_module() -> str | None:
+    """Name of a sibling web-app module this harness does not serve, if any.
+
+    Detection is by file presence, not import: an app module that itself fails
+    to import must not be mistaken for "no app" (that is the silent 404 this
+    guard exists to prevent). \`app\`, \`api\` and \`server\` are the conventional
+    names; a custom one is invisible here, which is why the module docstring
+    states the rule as well as enforcing the common case.
+    """
+    package = __package__
+    if not package:
+        return None
+    here = Path(__file__).resolve().parent
+    for name in APP_MODULE_NAMES:
+        if not here.joinpath(f"{name}.py").exists():
+            continue
+        try:
+            module = importlib.import_module(f"{package}.{name}")
+        except Exception as exc:  # noqa: BLE001 - report the app's own failure
+            raise SystemExit(
+                f"found {package}.{name} but importing it failed: {exc}"
+            ) from exc
+        if getattr(module, "app", None) is not None or callable(
+            getattr(module, "create_app", None)
+        ):
+            return name
+    return None
+
+
 def main() -> int:
+    app_module = find_app_module()
+    if app_module is not None:
+        raise SystemExit(
+            f"{__package__}.{app_module} defines a web app, but the image runs "
+            f"this generated static harness, which serves only the frontend "
+            f"and {HEALTH_PATH}. Refusing to start with every real route "
+            f"answering 404. Serve the app instead: set docker-container.command "
+            f'to ["uvicorn", "{__package__}.{app_module}:app", "--host", '
+            f'"0.0.0.0", "--port", "{DEFAULT_PORT}"], or replace this module.'
+        )
     port = int(os.environ.get("PORT", DEFAULT_PORT))
     server = ThreadingHTTPServer(("0.0.0.0", port), Handler)
     print(f"serving {STATIC_DIR} on http://0.0.0.0:{port}", flush=True)
@@ -3314,12 +3370,44 @@ installs the bundled Chromium, so a CI run is always the fallback tier.
         })()
       : "";
 
+  // The serving harness is the container's entry point, and adding an app
+  // beside it does NOT wire it in. Say so here, where a backend developer
+  // looks first, not only in the harness docstring they meet after a 404.
+  const harness = servingHarnessSpec(context);
+  const servingSection = harness
+    ? `## Serving your application
+
+The container runs \`python -m <pkg>\`, i.e. the generated harness
+\`src/<pkg>/__main__.py\`. It serves the built frontend and the health path and
+answers **404 for everything else**. That is correct for the fresh scaffold: it
+has no application yet.
+
+Adding an app module (\`app.py\` / \`api.py\` / \`server.py\`) does **not** change
+the entry point. If you do that, the page keeps working, every \`/api\` route
+answers 404, and the healthcheck stays green — a container that looks healthy
+and serves no application. The generated harness refuses to start when it can
+see such a module, so the mistake fails CI instead of shipping. To serve the
+app, declare it (regeneration then keeps your entry point, rather than
+overwriting it):
+
+\`\`\`json
+"docker-container": {
+  "command": ["uvicorn", "<pkg>.app:app", "--host", "0.0.0.0", "--port", "${harness.port}"]
+}
+\`\`\`
+
+Paths worth asserting in CI belong in \`docker-container.smokePaths\` (the smoke
+step already checks that the image becomes healthy and that \`/\` answers).
+`
+    : "";
+
   const content = `# ${projectName}
 
 ${description}
 
 ${capabilitiesSection}
 ${quickstart}
+${servingSection}
 ${secretScanSection}
 ${dopplerSection}
 ${deploySection}
@@ -4709,7 +4797,22 @@ its own \`HEALTHCHECK\` - the harness half of the project.
 The **domain half is yours**: the wire protocol, the business endpoints, and
 anything you want the server to do beyond serving the UI. Replace the harness
 (and its standard-library-only constraint) with your application whenever you
-are ready.`
+are ready - **or**, if you have put the app in its own module
+(\`${language === "python" ? "src/<pkg>/app.py" : "your app module"}\`), declare
+it so the image runs it:
+
+\`\`\`json
+"docker-container": {
+  "command": ["uvicorn", "<pkg>.app:app", "--host", "0.0.0.0", "--port", "${harness ? harness.port : 3000}"]
+}
+\`\`\`
+
+A declared \`command\` or \`entrypoint\` makes genproj stop emitting the harness, so
+regeneration cannot clobber the real server. Adding an app module *without*
+doing this leaves the harness in charge: the page is served, every \`/api\`
+route 404s, and the healthcheck is still green. The generated harness refuses to
+start when it can see an \`app.py\`/\`api.py\`/\`server.py\` beside it, so that
+mistake fails CI instead of shipping quietly.`
     : `genproj does not scaffold a server for this language yet, so the
 \`${language}\` app owns the entry point: implement the static file route and the
 healthcheck path yourself. The built assets are already copied into the image.`;
