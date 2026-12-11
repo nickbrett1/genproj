@@ -211,6 +211,11 @@ describe("SvelteKit File Generation", () => {
     expect(appHtmlTest).toBeDefined();
     expect(appHtmlTest.content).toContain("../src/app.html");
     expect(appHtmlTest.content).toContain("background-clip: text");
+    // The file is read by path, not via `new URL(..., import.meta.url)`:
+    // under vitest's jsdom environment the global URL is jsdom's, and node's
+    // fileURLToPath() rejects it, which made this suite fail on every fresh
+    // project ("The URL must be of scheme file").
+    expect(appHtmlTest.content).not.toContain("fileURLToPath(new URL(");
   });
 
   it("gives the SvelteKit route its own <title> via svelte:head", async () => {

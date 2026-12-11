@@ -87,6 +87,7 @@ const vscodeSettingsJson = templateFiles["vscode-settings-json.template"];
 const cloudflareWorkerIndexJs =
   templateFiles["cloudflare-worker-index-js.template"];
 const svelteAppHtml = templateFiles["svelte-app-html.template"];
+const svelteFaviconSvg = templateFiles["svelte-favicon-svg.template"];
 const sveltePageSvelte = templateFiles["svelte-page-svelte.template"];
 const svelteConfigJs = templateFiles["svelte-config-js.template"];
 const svelteViteConfigJs = templateFiles["svelte-vite-config-js.template"];
@@ -1098,6 +1099,7 @@ const templateImports = {
   "vscode-settings-json": vscodeSettingsJson,
   "cloudflare-worker-index-js": cloudflareWorkerIndexJs,
   "svelte-app-html": svelteAppHtml,
+  "svelte-favicon-svg": svelteFaviconSvg,
   "svelte-page-svelte": sveltePageSvelte,
   "svelte-config-js": svelteConfigJs,
   "svelte-vite-config-js": svelteViteConfigJs,
@@ -1244,6 +1246,12 @@ function collectSingleTemplateFile(
     // (adapter-static) that the language's own server serves. Cloudflare wins
     // where it applies (it conflicts with docker-container).
     let adapterPackage = "@sveltejs/adapter-auto";
+    // Arguments passed to `adapter(...)`. Empty for every adapter that has
+    // sensible defaults; adapter-static is told where to write explicitly so
+    // the path it emits and the path the Dockerfile/harness/serving README
+    // document are the same string rather than two defaults that happen to
+    // agree.
+    let adapterOptions = "";
     let adapterComment =
       "// adapter-auto only supports some environments, see https://kit.svelte.dev/docs/adapter-auto for a list.\n" +
       "    // If your environment is not supported or you settled on a specific environment, switch out the adapter.\n" +
@@ -1262,6 +1270,10 @@ function collectSingleTemplateFile(
       resolveProjectLanguage(context) !== "node"
     ) {
       adapterPackage = "@sveltejs/adapter-static";
+      // The single source of the output directory: the Dockerfile COPY, the
+      // serving harness and web/README.md all read the same resolver.
+      const outputDirectory = resolveSvelteOutputDirectory(context);
+      adapterOptions = `{ pages: "${outputDirectory}", assets: "${outputDirectory}" }`;
       adapterComment =
         `// adapter-static: the SvelteKit app builds to static assets that the\n` +
         `    // ${resolveProjectLanguage(context)} server serves. It is not a Node server.\n` +
@@ -1286,6 +1298,7 @@ function collectSingleTemplateFile(
       capabilityConfig,
       capability,
       adapterPackage,
+      adapterOptions,
       adapterComment,
     });
     // A frontend app in a non-node project lives in its own directory (see
@@ -4805,16 +4818,21 @@ export function buildSveltekitAppHtmlTest() {
   // the CircleCI lint step runs `prettier --check .`.
   return `import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // The document shell SvelteKit serves for every route. These assertions pin the
 // iOS home-screen fix that app.html documents in place: an opaque status bar,
 // no \`viewport-fit=cover\`, and a paint surface that is declared before any
 // stylesheet loads.
-const appHtml = readFileSync(
-  fileURLToPath(new URL("../src/app.html", import.meta.url)),
-  "utf8",
-);
+//
+// The path is built from this file's directory with node:path and a *string*
+// URL. Do not use \`new URL(..., import.meta.url)\`: under vitest's jsdom
+// environment the global URL is jsdom's implementation, and node's
+// fileURLToPath() rejects it ("The URL must be of scheme file"), which failed
+// this suite on every freshly generated project.
+const here = dirname(fileURLToPath(import.meta.url));
+const appHtml = readFileSync(join(here, "../src/app.html"), "utf8");
 
 // Parse the attribute instead of scanning the whole file: app.html's own
 // explanatory comment names \`viewport-fit=cover\`, so a substring check would

@@ -151,3 +151,93 @@ describe("the svelte capability scaffolds a static frontend into web/", () => {
     expect(paths).not.toContain("web/index.html");
   });
 });
+
+/**
+ * Selecting BOTH `svelte` and `sveltekit` is the shape a generated project
+ * actually had (camera-viewer): `sveltekit` depends on `svelte`, so both ids
+ * reach `context.capabilities` and the SvelteKit configuration must win.
+ *
+ * When the *subset* won instead, SvelteKit's `dist`-vs-`build` disagreement was
+ * invisible to the generator but fatal in the image: the Dockerfile COPYed
+ * `/app/dist` (adapter-static wrote `build/`), and even with the COPY patched
+ * the serving harness would have pointed at a directory that does not exist -
+ * a container that starts, passes its healthcheck and serves nothing.
+ */
+describe("a svelte+sveltekit selection follows SvelteKit's output directory", () => {
+  const both = [
+    "devcontainer-python",
+    "devcontainer-node",
+    "svelte",
+    "sveltekit",
+    "docker-container",
+  ];
+
+  it("uses SvelteKit's default `build` for the adapter, Dockerfile and harness", async () => {
+    const { find } = await renderFiles(both, { language: "python" }, "cam");
+
+    // adapter-static is told its directory explicitly, and it is the same
+    // string the rest of the scaffold documents.
+    expect(find("web/svelte.config.js")).toContain(
+      'adapter: adapter({ pages: "build", assets: "build" }),',
+    );
+    expect(find("Dockerfile")).toContain(
+      "COPY --from=frontend /app/build ./web/build",
+    );
+    expect(find("Dockerfile")).not.toContain("/app/dist");
+    expect(find("src/cam/__main__.py")).toContain('Path("web/build")');
+    expect(find("web/README.md")).toContain("`web/build`");
+  });
+
+  it("honours an explicit sveltekit.outputDirectory everywhere at once", async () => {
+    const { find } = await renderFiles(
+      both,
+      { language: "python", sveltekit: { outputDirectory: "public" } },
+      "cam",
+    );
+
+    // The adapter, the image and the server must move together; an override
+    // that only reaches one of them is the original defect again.
+    expect(find("web/svelte.config.js")).toContain(
+      'adapter: adapter({ pages: "public", assets: "public" }),',
+    );
+    expect(find("Dockerfile")).toContain(
+      "COPY --from=frontend /app/public ./web/public",
+    );
+    expect(find("src/cam/__main__.py")).toContain('Path("web/public")');
+  });
+
+  it("leaves adapter() argument-free for adapters with their own defaults", async () => {
+    const { find } = await renderFiles(
+      ["devcontainer-node", "svelte", "sveltekit"],
+      {},
+      "nodeapp",
+    );
+    expect(find("svelte.config.js")).toContain("adapter: adapter(),");
+  });
+});
+
+/**
+ * app.html links an icon. Under adapter-static the build prerenders `/`, and a
+ * linked asset that is not in the output tree fails the build with
+ * `[404] GET /favicon.png` - which is exactly how the generated camera-viewer
+ * project died on `frontend_build`. The scaffold must ship what it links.
+ */
+describe("the SvelteKit scaffold ships the icon it links", () => {
+  it("emits static/favicon.svg and links it from app.html", async () => {
+    const { find, files } = await renderFiles(
+      ["devcontainer-python", "devcontainer-node", "sveltekit"],
+      { language: "python" },
+      "cam",
+    );
+
+    expect(files.map((f) => f.filePath)).toContain("web/static/favicon.svg");
+    expect(find("web/static/favicon.svg")).toContain("<svg");
+
+    const appHtml = find("web/src/app.html");
+    expect(appHtml).toContain(
+      'href="%sveltekit.assets%/favicon.svg" type="image/svg+xml"',
+    );
+    // No link may point at an asset the scaffold does not emit.
+    expect(appHtml).not.toContain("favicon.png");
+  });
+});

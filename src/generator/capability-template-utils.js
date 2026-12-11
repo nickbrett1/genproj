@@ -95,9 +95,17 @@ export function canonicalCapabilityOrder(capabilityIds) {
  *
  * SvelteKit is a superset of Svelte (`sveltekit` depends on `svelte`), so when
  * both are selected it is SvelteKit's `directory`/`outputDirectory` that apply.
- * Rather than special-casing the id, this returns the provider that no other
- * selected provider depends on - the superset - which is deterministic and
- * independent of selection order.
+ * Rather than special-casing the id, this returns the provider that *depends
+ * on* another selected provider - the superset, i.e. the one at the top of the
+ * dependency chain - which is deterministic and independent of selection
+ * order.
+ *
+ * Getting this backwards is not cosmetic: SvelteKit's static output directory
+ * defaults to `build` while plain Vite's is `dist`, so selecting both and
+ * resolving the *subset* wrote `dist` into the Dockerfile, the serving harness
+ * and the READMEs while adapter-static actually emitted `build` - an image that
+ * builds from a path that does not exist, and (once the COPY is patched) a
+ * container that starts, passes its healthcheck, and serves nothing.
  *
  * @param {Object} context - Generation context
  * @returns {string} A capability id, or "" when there is no frontend
@@ -121,7 +129,7 @@ export function frontendCapabilityId(context) {
     return false;
   };
   return (
-    ids.find((id) => !dependsOnAnotherProvider(id)) ??
+    ids.find((id) => dependsOnAnotherProvider(id)) ??
     ids
       .slice()
       .sort(

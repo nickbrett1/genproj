@@ -166,6 +166,16 @@ export const capabilityTemplates = {
       filePath: "src/app.html",
       templateId: "svelte-app-html",
     },
+    // app.html links this icon. A linked asset that does not exist makes
+    // adapter-static's prerender step fail the build (`404 /favicon.svg
+    // (linked from /)`), so the scaffold must ship the file it points at.
+    // SVG rather than PNG: it is an editable text template like every other
+    // file here, not a binary bundled into templates.generated.js.
+    {
+      id: "svelte-favicon-svg",
+      filePath: "static/favicon.svg",
+      templateId: "svelte-favicon-svg",
+    },
     {
       id: "svelte-page-svelte",
       filePath: "src/routes/+page.svelte",

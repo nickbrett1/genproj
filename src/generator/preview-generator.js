@@ -53,6 +53,7 @@ import {
   containerVenvBinPath,
   resolveDopplerTarget,
   resolveSvelteDirectory,
+  resolveSvelteOutputDirectory,
   resolveProjectLanguage,
   capabilityProvides,
   canonicalCapabilityOrder,
@@ -572,6 +573,10 @@ function generateSingleTemplateFile(
 
     // Special handling for SvelteKit config adapter
     let adapterPackage = "@sveltejs/adapter-auto";
+    // See the generator counterpart: adapter-static is told its output
+    // directory explicitly so the preview shows the same path the Dockerfile,
+    // serving harness and web/README.md document.
+    let adapterOptions = "";
     let adapterComment =
       "// adapter-auto only supports some environments, see https://kit.svelte.dev/docs/adapter-auto for a list.\n" +
       "    // If your environment is not supported or you settled on a specific environment, switch out the adapter.\n" +
@@ -593,6 +598,11 @@ function generateSingleTemplateFile(
       }) !== "node"
     ) {
       adapterPackage = "@sveltejs/adapter-static";
+      const outputDirectory = resolveSvelteOutputDirectory({
+        capabilities: allCapabilities,
+        configuration: projectConfig.configuration,
+      });
+      adapterOptions = `{ pages: "${outputDirectory}", assets: "${outputDirectory}" }`;
       adapterComment =
         "// adapter-static: the SvelteKit app builds to static assets that the\n" +
         "    // primary language's server serves. It is not a Node server.\n" +
@@ -617,6 +627,7 @@ function generateSingleTemplateFile(
       capabilityConfig,
       capability,
       adapterPackage,
+      adapterOptions,
       adapterComment,
     });
     // Mirror the generator's relocation of a Svelte app that does not own the

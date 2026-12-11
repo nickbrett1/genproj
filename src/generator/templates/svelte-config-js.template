@@ -4,7 +4,7 @@ import adapter from "{{adapterPackage}}";
 const config = {
   kit: {
     {{adapterComment}}
-    adapter: adapter(),
+    adapter: adapter({{adapterOptions}}),
   },
 };
 
