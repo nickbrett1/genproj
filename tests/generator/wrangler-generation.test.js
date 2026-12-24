@@ -118,6 +118,38 @@ describe("Cloudflare Wrangler File Generation", () => {
     );
   });
 
+  it("registers devcontainers with an OAuth-minted tag:dev ephemeral key in cloud_login.sh", async () => {
+    const context = {
+      name: "test-project",
+      capabilities: ["doppler", "devcontainer-node"],
+      configuration: {},
+    };
+
+    const files = await generateAllFiles(context);
+    const cloudLogin = files.find(
+      (f) => f.filePath === "scripts/cloud_login.sh",
+    );
+    expect(cloudLogin).toBeDefined();
+    // OAuth clients cannot use basic auth on the REST API (404): the script
+    // exchanges the id/secret for a bearer token, then creates a short-lived
+    // tagged + ephemeral key so node key expiry is off by default.
+    expect(cloudLogin.content).toContain(
+      "https://api.tailscale.com/api/v2/oauth/token",
+    );
+    expect(cloudLogin.content).toContain("grant_type=client_credentials");
+    expect(cloudLogin.content).toContain(
+      "https://api.tailscale.com/api/v2/tailnet/-/keys",
+    );
+    expect(cloudLogin.content).toContain('"tags":["tag:dev"]');
+    expect(cloudLogin.content).toContain(
+      'sudo tailscale up --hostname=test-project --auth-key="$TS_AUTHKEY"',
+    );
+    // Still falls back to interactive login when the OAuth client is absent.
+    expect(cloudLogin.content).toContain(
+      "sudo tailscale up --hostname=test-project\n",
+    );
+  });
+
   it("generates wrangler.template.jsonc and setup scripts when Cloudflare and Doppler are selected", async () => {
     const context = {
       name: "test-project",

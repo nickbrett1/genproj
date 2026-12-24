@@ -191,6 +191,48 @@ function sveltePrefix(context) {
   return directory ? `${directory}/` : "";
 }
 
+export const TAILSCALE_LOGIN_SCRIPT = (projectName) => `# Tailscale login
+if command -v tailscale &> /dev/null; then
+  if ! pgrep -x tailscaled > /dev/null; then
+    echo "INFO: Starting Tailscale daemon..."
+    sudo tailscaled --state=/var/lib/tailscale/tailscaled.state > /dev/null 2>&1 &
+    sleep 2
+  fi
+  if ! sudo tailscale status &> /dev/null; then
+    echo "INFO: Logging into Tailscale..."
+    # Mint a short-lived tagged+ephemeral key with the tailnet OAuth client
+    # (TS_OAUTH_CLIENT_ID / TS_OAUTH_CLIENT_SECRET live in Doppler common/dev),
+    # so devcontainers join as tag:dev with key expiry already off.
+    TS_OAUTH_CLIENT_ID="\${TS_OAUTH_CLIENT_ID:-$(doppler secrets get TS_OAUTH_CLIENT_ID --plain -p common -c dev 2>/dev/null || true)}"
+    TS_OAUTH_CLIENT_SECRET="\${TS_OAUTH_CLIENT_SECRET:-$(doppler secrets get TS_OAUTH_CLIENT_SECRET --plain -p common -c dev 2>/dev/null || true)}"
+    TS_AUTHKEY=""
+    if [ -n "$TS_OAUTH_CLIENT_ID" ] && [ -n "$TS_OAUTH_CLIENT_SECRET" ]; then
+      # OAuth clients cannot use basic auth on the REST API (404); exchange the
+      # id/secret for a short-lived bearer token first (form-encoded).
+      TS_TOKEN=$(curl -sS -m 20 -X POST https://api.tailscale.com/api/v2/oauth/token \\
+        -d "client_id=$TS_OAUTH_CLIENT_ID" \\
+        -d "client_secret=$TS_OAUTH_CLIENT_SECRET" \\
+        -d "grant_type=client_credentials" \\
+        | python3 -c 'import sys,json;print(json.load(sys.stdin).get("access_token",""))' 2>/dev/null || true)
+      if [ -n "$TS_TOKEN" ]; then
+        TS_AUTHKEY=$(curl -sS -m 20 -X POST https://api.tailscale.com/api/v2/tailnet/-/keys \\
+          -H "Authorization: Bearer $TS_TOKEN" -H 'Content-Type: application/json' \\
+          -d '{"capabilities":{"devices":{"create":{"reusable":false,"ephemeral":true,"preauthorized":true,"tags":["tag:dev"]}}}}' \\
+          | python3 -c 'import sys,json;print(json.load(sys.stdin).get("key",""))' 2>/dev/null || true)
+      fi
+    fi
+    if [ -n "$TS_AUTHKEY" ]; then
+      echo "INFO: tailscale login with OAuth-minted key (tag:dev, ephemeral)"
+      sudo tailscale up --hostname=${projectName} --auth-key="$TS_AUTHKEY"
+    else
+      echo "WARN: no OAuth key (TS_OAUTH_CLIENT_* in Doppler common/dev) - interactive login"
+      sudo tailscale up --hostname=${projectName}
+    fi
+  else
+    echo "✅ Already logged in to Tailscale."
+  fi
+fi`;
+
 // 2.2: health endpoint emitted for docker-container SvelteKit projects.
 // Returns 200 {"status":"ok"} (a JSON object, which Homepage's customapi widget
 // requires - and whose `status` field the generated widget mapping reads) so the
@@ -3555,7 +3597,7 @@ export function generateCloudLoginFiles(templateEngine, context) {
     : "";
 
   const tailscaleLogin = hasDevcontainer
-    ? `# Tailscale login\nif command -v tailscale &> /dev/null; then\n  if ! pgrep -x tailscaled > /dev/null; then\n    echo "INFO: Starting Tailscale daemon..."\n    sudo tailscaled --state=/var/lib/tailscale/tailscaled.state > /dev/null 2>&1 &\n    sleep 2\n  fi\n  if ! sudo tailscale status &> /dev/null; then\n    echo "INFO: Logging into Tailscale..."\n    sudo tailscale up --hostname=${projectName}\n  else\n    echo "✅ Already logged in to Tailscale."\n  fi\nfi`
+    ? TAILSCALE_LOGIN_SCRIPT(projectName)
     : "";
 
   files.push({

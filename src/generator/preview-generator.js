@@ -33,6 +33,7 @@ import {
   DOPPLER_LOGIN_SCRIPT,
   WRANGLER_LOGIN_SCRIPT,
   SETUP_WRANGLER_SCRIPT,
+  TAILSCALE_LOGIN_SCRIPT,
   DOPPLER_INSTALL_SCRIPT,
   specKitInstallationFragments,
   micropythonInstallationFragment,
@@ -947,7 +948,7 @@ async function generateCloudDeploymentFiles(
     : "";
 
   const tailscaleLogin = hasDevcontainer
-    ? `# Tailscale login\nif command -v tailscale &> /dev/null; then\n  if ! pgrep -x tailscaled > /dev/null; then\n    echo "INFO: Starting Tailscale daemon..."\n    sudo tailscaled --state=/var/lib/tailscale/tailscaled.state > /dev/null 2>&1 &\n    sleep 2\n  fi\n  if ! sudo tailscale status &> /dev/null; then\n    echo "INFO: Logging into Tailscale..."\n    sudo tailscale up --hostname=${projectName}\n  else\n    echo "✅ Already logged in to Tailscale."\n  fi\nfi`
+    ? TAILSCALE_LOGIN_SCRIPT(projectName)
     : "";
 
   const cloudLoginContent = templateEngine.generateFile(
