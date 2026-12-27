@@ -314,7 +314,7 @@ function assertNoGooseEnvVarReferences(yamlFragment, key) {
  * config), which the deploy job syncs into the Worker environment; this
  * constant only keeps direct generator calls (tests, local scripts) working.
  */
-const DEFAULT_MCPHUB_BASE_URL = "http://ryzen:8781";
+const DEFAULT_MCPHUB_BASE_URL = "http://hub:8781";
 
 /**
  * Generates goose MCP server configuration YAML entries for a project's

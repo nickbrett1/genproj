@@ -65,7 +65,7 @@ describe("goose recipes bootstrap in generated projects", () => {
     expect(script).toContain("GOOSECFGEOF");
     expect(script).toContain("extensions:");
     expect(script).toContain("mcphub-dev:");
-    expect(script).toContain("uri: http://ryzen:8781/mcp/dev");
+    expect(script).toContain("uri: http://hub:8781/mcp/dev");
     // Extensions-only: NO provider block is emitted (resolves from Doppler env).
     expect(script).not.toContain("provider:");
   });
@@ -118,7 +118,7 @@ describe("goose recipes bootstrap in generated projects", () => {
     expect(parsed.GOOSE_TELEMETRY_ENABLED).toBe(true);
     expect(parsed.extensions["mcphub-dev"]).toMatchObject({
       type: "streamable_http",
-      uri: "http://ryzen:8781/mcp/dev",
+      uri: "http://hub:8781/mcp/dev",
     });
   });
 
@@ -214,7 +214,7 @@ describe("goose recipes bootstrap in generated projects", () => {
 
     // The user's own (disabled, differently-pointed) mcphub-dev is respected…
     expect(written).toContain("uri: http://somewhere-else:1234/mcp");
-    expect(written).not.toContain("uri: http://ryzen:8781/mcp/dev");
+    expect(written).not.toContain("uri: http://hub:8781/mcp/dev");
     // …and only sonarqube was added.
     expect(output).toContain("(added: sonarqube).");
     expect(Object.keys(parse(written).extensions).sort()).toEqual([
@@ -256,7 +256,7 @@ describe("goose recipes bootstrap in generated projects", () => {
 
     expect(written.match(/^extensions:/gm)).toHaveLength(1);
     expect(parse(written).extensions["mcphub-dev"].uri).toBe(
-      "http://ryzen:8781/mcp/dev",
+      "http://hub:8781/mcp/dev",
     );
   });
 
@@ -303,7 +303,7 @@ describe("generated post-create-setup.sh goose config (round-4 rewrite: MCPHub d
     );
     expect(setup).toBeDefined();
     expect(setup.content).toContain("mcphub-dev:");
-    expect(setup.content).toContain("uri: http://ryzen:8781/mcp/dev");
+    expect(setup.content).toContain("uri: http://hub:8781/mcp/dev");
     // The circleci capability no longer wires a per-capability stdio block.
     expect(setup.content).not.toContain("ensure_goose_extension");
     expect(setup.content).not.toContain("@circleci/mcp-server-circleci");
