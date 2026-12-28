@@ -67,6 +67,14 @@ steps:
           image: "node:22-bookworm"
           platform: linux/amd64
           workdir: /workdir
+          # COMPONENTS_REGISTRY_URL is a Tailscale MagicDNS name
+          # (http://ryzen:3012/r). A Docker container does not reliably inherit
+          # MagicDNS from the host — build 390 failed with
+          # `getaddrinfo ENOTFOUND ryzen` when shadcn-svelte fetched the theme.
+          # The registry runs on the x86 build host alongside this agent, so
+          # map the name to the host gateway instead of depending on DNS.
+          add-host:
+            - "ryzen:host-gateway"
           environment:
             - DOPPLER_TOKEN
     commands:
