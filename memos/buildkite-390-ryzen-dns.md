@@ -18,4 +18,11 @@
 - **Fix:** `.buildkite/pipeline.yml` — add `add-host: ["ryzen:host-gateway"]` to the
   docker plugin on the `generated_e2e` step, so the registry name resolves to the
   host running the registry without depending on MagicDNS (or hardcoding an IP).
-- **Pending:** push and confirm the new build is green.
+- **Committed:** `115843a ci(buildkite): map ryzen to host-gateway in generated_e2e`
+  (pushed to `main`, triggering build 391).
+- **Result:** build 391 (https://buildkite.com/nick-brett/genproj/builds/391) —
+  **all 5 steps passed**, including `generated_e2e`.
+- **Reproduced locally:** `COMPONENTS_REGISTRY_URL=http://ryzen:3012/r node
+scripts/verify-generated-ui-shadcn-e2e.mjs` passed its compiled-CSS checks
+  (`GENPROJ_E2E_SKIP_RENDER=1`), confirming the registry and generator were fine
+  and only container DNS resolution of `ryzen` was broken in CI.
